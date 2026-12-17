@@ -1,0 +1,155 @@
+# Codebase Guide: how StreamVault is organized and how we code it
+
+> Read this when the folder structure feels confusing. It explains **which technology does what**, **where code goes**, and **the recipe we follow for every feature**.
+
+---
+
+## 1. The big picture: 3 programs + 3 services
+
+```
+ YOUR CODE (TypeScript)                       INFRASTRUCTURE (Docker, in WSL)
+ ─────────────────────                        ─────────────────────────────
+ apps/web     React app in the browser  ──┐
+                                          │ HTTP
+ apps/api     Fastify server  ◄───────────┘ ──────►  Postgres  (state, metadata)
+              (control plane)              ──────►  Redis     (job queue)
+                                           ──────►  RustFS    (video files, S3 API)
+ apps/worker  Background processor ◄── jobs from Redis
+              (processing plane: FFmpeg, AI)  ──►  reads/writes Postgres + RustFS
+```
+
+- **You write and run** `api`, `worker` and `web` on Windows with Node.
+- **Docker runs** Postgres, Redis and RustFS. You never write code *inside* them; you only connect to them.
+
+## 2. Technology map: what each tool is for
+
+| Tool | Job in this project | MERN equivalent you know |
+|---|---|---|
+| **TypeScript** | JavaScript with types; catches mistakes before running | JavaScript |
+| **Fastify** | HTTP server: routes, request handling, logging | Express |
+| **Zod** | Validate anything from outside (env vars, request bodies) | Joi / express-validator |
+| **PostgreSQL** | Main database: videos, users, renditions, state | MongoDB |
+| **Drizzle ORM** *(next step)* | Talk to Postgres from TypeScript; schema + migrations | Mongoose |
+| **pg** | Low-level Postgres driver (Drizzle uses it underneath) | MongoDB driver |
+| **Redis + ioredis** | Fast in-memory store; backing for the job queue | (none in basic MERN) |
+| **BullMQ** *(Module 3)* | Job queue: API adds jobs, worker processes them | (none) |
+| **RustFS + AWS S3 SDK** | Store video files; the same code works with AWS S3 later | Multer + local disk |
+| **FFmpeg** *(Module 3)* | Transcode video into 240p/480p/720p/1080p, package HLS | (none) |
+| **React + hls.js** *(Module 4)* | Creator dashboard + video player with adaptive quality | React |
+| **pgvector** *(Module 6)* | Store AI embeddings in Postgres for "search inside video" | (none) |
+| **pino** | Structured JSON logs | console.log / morgan |
+| **Vitest** | Tests | Jest |
+| **Docker Compose** | Start all infrastructure with one command | Installing MongoDB locally |
+
+## 3. Folder structure: now and later
+
+```
+streamvault/                      (local folder: D:\secure-video-infra)
+├── PLAN.md                       the plan: scope, modules, gates
+├── docker-compose.yml            infrastructure definition
+├── .env / .env.example           settings (secrets only in .env, never committed)
+├── package.json                  workspace root: scripts for the whole project
+├── tsconfig.base.json            shared TypeScript settings
+│
+├── apps/
+│   ├── api/                      ── CONTROL PLANE ──
+│   │   ├── package.json          the API's own dependencies and scripts
+│   │   └── src/
+│   │       ├── server.ts         entry point: wires everything together
+│   │       ├── config.ts         validated settings (fail fast)
+│   │       ├── logger.ts         shared logger
+│   │       ├── clients.ts        Postgres / Redis / S3 connections (created once)
+│   │       ├── health.ts         /health/live and /health/ready
+│   │       ├── scripts/          one-off commands (setup-storage.ts)
+│   │       ├── db/               (next) Drizzle schema + migrations
+│   │       └── modules/          (coming) one folder per feature area
+│   │           ├── videos/       state machine, video records
+│   │           ├── uploads/      Module 2: multipart uploads
+│   │           ├── auth/         Module 5: users, login
+│   │           └── playback/     Module 5: signed playback
+│   │
+│   ├── worker/                   (Module 3) ── PROCESSING PLANE ──
+│   └── web/                      (Module 4) React front end
+│
+├── packages/
+│   └── shared/                   (Module 3) code BOTH api and worker need:
+│                                 db schema, state machine, types
+├── docs/
+│   ├── decisions/                why we chose things (ADRs)
+│   ├── architecture/             diagrams + this guide
+│   └── benchmarks/               measured numbers
+└── tests/                        end-to-end tests across apps
+```
+
+**Why `packages/shared` later?** The worker also changes video status and reads the same tables. If the schema and state machine lived only inside `api`, the worker would need a copy, and two copies drift apart. One shared package means one source of truth.
+
+## 4. Inside a feature module: three layers
+
+Every feature in `modules/<name>/` has the same three files:
+
+```
+modules/videos/
+├── routes.ts       HTTP layer:    validate input (Zod) → call service → send response
+├── service.ts      Business rules: "can this video go from uploaded to processing?"
+└── repository.ts   Data layer:    SQL queries via Drizzle; nothing else touches tables
+```
+
+| Layer | Knows about HTTP? | Knows about SQL? | MERN equivalent |
+|---|---|---|---|
+| `routes.ts` | ✅ yes | ❌ no | Express router + controller |
+| `service.ts` | ❌ no | ❌ no | (often mixed into controllers in MERN) |
+| `repository.ts` | ❌ no | ✅ yes | Mongoose model calls |
+
+**Why split it like this?** The worker has no HTTP, but it needs the same business rules. Because `service.ts` doesn't know about HTTP, the worker can call it directly. It's also easy to test: business rules are tested without starting a server.
+
+**Module boundary rule (from ADR 0001):** a module never queries another module's tables. `uploads` asks `videos/service.ts` to change a status; it never writes to the `videos` table itself.
+
+## 5. Life of a request (example: `GET /health/ready`)
+
+```
+1. Browser/curl → http://localhost:3000/health/ready
+2. server.ts       Fastify receives it (route was registered from health.ts)
+3. health.ts       runs 3 checks IN PARALLEL, each with a 2s timeout:
+                     db.query("SELECT 1")        → Postgres  (via clients.ts)
+                     redis.ping()                → Redis
+                     s3.send(HeadBucketCommand)  → RustFS
+4. health.ts       builds { status, checks } → HTTP 200 (all up) or 503 (any down)
+5. logger.ts       Fastify logs the request + response time as JSON
+```
+
+## 6. The recipe for every feature
+
+Every feature from now on follows the same steps, in this order:
+
+1. **Schema:** add or change tables in the Drizzle schema, then generate a migration
+2. **Repository:** write the queries
+3. **Service:** write the business rules, with **unit tests**
+4. **Route:** add the HTTP endpoint with **Zod validation** of the input
+5. **Integration test:** call the endpoint against the real Docker services
+6. **Break it:** cause the failure the gate describes, and fix what breaks
+7. **Document:** ADR for any decision, benchmark numbers, learning log
+
+## 7. Things that are different from MERN (common confusion)
+
+| You'll see | Why |
+|---|---|
+| `import { x } from "./config.js"` in a **`.ts`** file | Modern Node modules (ESM) need the extension of the **compiled** file. TypeScript maps `.js` → `.ts` automatically. |
+| No `dotenv` package | Node 22+ loads env files itself: `--env-file=../../.env` in the scripts. |
+| `npm run dev:api` from the **root** folder | npm **workspaces**: the root runs scripts inside `apps/api`. Installing: `npm install <pkg> --workspace=@streamvault/api`. |
+| `app.register(...)` instead of `app.use(...)` | Fastify's version of Express routers/middleware ("plugins"). |
+| SQL tables instead of collections | Postgres has a fixed schema, changed only through **migrations** (versioned schema changes). |
+| Two Node processes (api + worker) | ADR 0001 D5: CPU-heavy work must not slow down the API. |
+| `wsl docker compose ...` | Docker runs inside Linux (WSL); the `wsl` prefix runs the command there. |
+
+## 8. Daily commands
+
+| What | Command (from `D:\secure-video-infra`) |
+|---|---|
+| Start infrastructure | `npm run infra:up` |
+| Check infrastructure | `npm run infra:ps` |
+| Create the storage bucket (safe to repeat) | `npm run setup` |
+| Run the API (auto-restarts on save) | `npm run dev:api` |
+| Type-check everything | `npm run typecheck` |
+| Run tests | `npm test` |
+| Stop infrastructure | `npm run infra:down` |
+| Free RAM at end of day | `wsl --shutdown` |
