@@ -1,0 +1,195 @@
+# Secure Video Infrastructure: Project Plan
+
+> **Read this first whenever we get diverted.** This file is the source of truth for what we're building, why, and what "done" means. If a new idea isn't in here, it goes to the [Parking lot](#9-parking-lot) and doesn't get built until the [Change rule](#8-scope-change-rule) says so.
+
+Source: Project 06 from the artifact *"7 Projects That Prove You Can Engineer Software"*.
+Started: 2026-12-17
+
+---
+
+## 1. Why we're doing this
+
+| Goal | What it means in practice |
+|---|---|
+| **Learn** (top priority) | System design, deep backend knowledge, and the current concepts this project contains. Understanding comes before shipping. |
+| **Portfolio** | A finished, deeply built project with design notes, benchmarks and a demo that hold up in interviews. |
+| **Side income** | Protected video hosting for course creators and coaching institutes. The first paying customer comes after the project is complete. |
+
+Constraints: full-time job, **10–12 hours/week**, **12 weeks**.
+
+## 2. What we're building (one sentence)
+
+A platform where a creator uploads a large premium video once, and the system **processes it, protects it, streams it adaptively, and makes it searchable with AI**.
+
+> The player is the easy part. The hard part is everything before it:
+> **upload → transcode → protect → deliver → understand**.
+
+## 3. Scope
+
+### In scope
+- Resumable multipart uploads straight to object storage
+- Queued transcoding with FFmpeg into a resolution ladder (4+ renditions)
+- HLS packaging and adaptive streaming
+- Signed playback authorization, encrypted HLS, viewer watermark, device controls
+- Playback analytics and watch progress
+- AI: subtitles, chapters/topics, timestamped search, video-grounded Q&A, suspicious-playback summaries
+- Observability, benchmarks, deployment behind a CDN
+- A minimal React UI: creator dashboard (upload, status, list) and viewer player page
+
+### Out of scope (do NOT build during the 12 weeks)
+- DASH (HLS only; write a tradeoff note explaining why)
+- DRM like Widevine or FairPlay (needs licensing; noted in the threat model as the next level)
+- Payments, subscriptions, billing
+- Live streaming
+- Mobile apps
+- Social features: comments, likes, public profiles
+- Microservices split, Kubernetes
+- Fancy UI or design polish beyond "clean and usable"
+- Multi-tenant / white-label features (these come after the first customer)
+
+## 4. Stack
+
+| Layer | Choice | Why |
+|---|---|---|
+| Language | Node.js + **TypeScript** | Builds on MERN experience; types catch mistakes early |
+| Database | **PostgreSQL** | Transactions, state machines, outbox pattern, pgvector; matches current work |
+| Queue | **Redis + BullMQ** | Retries, backoff, dead-letter queue built in |
+| Object storage | **RustFS** locally, S3-compatible in production | Free locally, same API as S3; replaced MinIO (see Change log) |
+| Media | **FFmpeg** | Industry standard for transcoding and packaging |
+| Frontend | **React + hls.js** | Kept small on purpose |
+| AI | Speech-to-text model + embeddings + **pgvector** | Search lives in the same database |
+| Infra | **Docker Compose** locally, CDN in Module 7 | Whole stack starts with one command |
+
+## 5. How we work (the learning loop)
+
+Every module follows the same loop:
+
+1. **Learn:** Claude explains the concept: why the problem exists and how real systems solve it.
+2. **Decide:** you write a short design note in `docs/decisions/` covering the options, the choice and the reason.
+3. **Build:** you write the code. Claude reviews it like a senior engineer and gives hints before solutions.
+4. **Break:** cause failures on purpose (kill the network, crash workers, send duplicates) and fix what breaks.
+5. **Measure and write:** benchmark the work, record the results, and update the README.
+
+**Weekly time split:** about 3h learning · 1h design note · 5–6h building · 1–2h breaking and writing.
+
+**Rule:** Claude does not write the project code unless explicitly asked. Hints come first.
+
+## 6. Curriculum and pass gates
+
+A module is **done only when every gate passes**, backed by evidence: test output, benchmark numbers or a short screen recording.
+
+Legend: 📄 = criterion from the artifact · ➕ = extra gate added for learning
+
+### Module 1: Architecture foundations (Week 1)
+**Concepts:** modular monolith vs microservices, control plane vs data plane, state machines in Postgres, migrations
+
+- [ ] ➕ `docker compose up` starts the full stack (API, Postgres, Redis, RustFS) with one command. *Infra services done 2026-12-17; API joins once its skeleton exists.*
+- [ ] ➕ Video status state machine (`uploading → uploaded → processing → ready / failed`); a test proves illegal transitions are rejected
+- [ ] 📄 Architecture diagram v1
+- [ ] 📄 Tradeoff note: why a modular monolith, and why Postgres
+
+### Module 2: Large uploads (Weeks 2–3)
+**Concepts:** presigned URLs, multipart/resumable uploads, idempotency keys, partial failure
+
+- [ ] 📄 **An 8GB upload survives a network cut and resumes without starting over**
+- [ ] ➕ File bytes never pass through the API server (proven with logs)
+- [ ] ➕ A duplicate "complete upload" request creates exactly one video
+- [ ] ➕ Abandoned uploads are cleaned up automatically
+
+### Module 3: Async processing (Weeks 4–5)
+**Concepts:** queues, at-least-once delivery, idempotent workers, retries with backoff, dead-letter queues, outbox pattern, FFmpeg
+
+- [ ] 📄 **4+ renditions per video** (e.g. 240p / 480p / 720p / 1080p)
+- [ ] 📄 **Transcoding scales with workers**: throughput measured with 1, 2 and 4 workers and recorded
+- [ ] ➕ Killing a worker mid-transcode → the job retries and completes with no duplicate or corrupt output
+- [ ] ➕ A broken input file lands in the dead-letter queue instead of retrying forever
+- [ ] ➕ Redis down during upload completion → the video is still processed once Redis returns (outbox)
+
+### Module 4: Streaming delivery (Week 6)
+**Concepts:** HLS segments and manifests, bitrate ladders, adaptive switching, CDN caching and cache keys
+
+- [ ] 📄 HLS playback with visible quality switching when the network is throttled
+- [ ] 📄 **Playback analytics and watch progress**: reopening a video resumes where the viewer left off
+- [ ] ➕ Local startup time measured as a baseline
+
+### Module 5: Security (Weeks 7–8)
+**Concepts:** authentication vs authorization, signed URLs and expiring tokens, HLS AES encryption and key server, watermarking, rate limiting, threat modeling
+
+- [ ] 📄 **Signed playback**: expired, forged or other-user tokens are rejected
+- [ ] 📄 **Viewer watermark** with the viewer's ID
+- [ ] 📄 **Device controls**: 1 active device per account
+- [ ] ➕ Directly downloaded segments are unplayable without the key
+- [ ] ➕ Rate limiting on playback and key endpoints
+- [ ] 📄 Threat model written, including what can't be prevented (screen recording)
+
+### Module 6: Applied AI (Weeks 9–10)
+**Concepts:** speech-to-text, chunking, embeddings, pgvector, hybrid search, grounding and citations
+
+- [ ] 📄 Auto-generated subtitles, plus chapters and topic extraction
+- [ ] 📄 **Timestamped search**: "where are closures explained?" jumps to the right moment
+- [ ] 📄 **Video-grounded Q&A** with timestamp citations; says "not covered" instead of making things up
+- [ ] 📄 **Suspicious playback summaries** built from Module 4 analytics
+- [ ] ➕ A ~20-question evaluation set with accuracy recorded
+
+### Module 7: Production (Weeks 11–12)
+**Concepts:** logs, metrics, traces, load testing, bottleneck analysis, cost modeling, deployment
+
+- [ ] 📄 **< 2s startup time on a CDN**, measured at p50 and p95 on a real deployment
+- [ ] 📄 Real benchmarks only: never claim scale you didn't test
+- [ ] 📄 Failure demo, final architecture diagram, all tradeoff notes, readable README
+
+### Final gate (end of project)
+- [ ] Every module's gates re-run from scratch and passing
+- [ ] 📄 **Full demo recorded in one take:** start a huge upload → kill the network → resume → processing moves through workers → search "where are closures explained?" → jump to the timestamp
+- [ ] 📄 **Interview test:** explain the hardest tradeoff without opening the code
+
+## 7. Repository layout (planned)
+
+```
+secure-video-infra/
+├── PLAN.md                 ← this file
+├── README.md               ← portfolio-facing write-up (grows each module)
+├── docker-compose.yml
+├── docs/
+│   ├── decisions/          ← one design note per decision (ADR style)
+│   ├── architecture/       ← diagrams
+│   ├── benchmarks/         ← raw numbers + how they were measured
+│   └── learning-log.md     ← what you learned each week, in your own words
+├── apps/
+│   ├── api/                ← control plane (Node + TS)
+│   ├── worker/             ← transcoding + AI workers
+│   └── web/                ← React dashboard + player
+└── tests/
+```
+
+## 8. Scope change rule
+
+When a new idea comes up:
+1. Write it in the **Parking lot** below with one line on why it's tempting.
+2. Ask: *does it help pass a gate in the current module?* If not, it waits.
+3. Anything still parked after the final gate gets reconsidered for "v2 / first customer".
+
+Changing this plan itself (adding or removing a gate, changing the stack) needs a short note in the **Change log** saying what changed and why.
+
+## 9. Parking lot
+
+| Date | Idea | Why it's tempting | Decision |
+|---|---|---|---|
+| | | | |
+
+## 10. Progress log
+
+| Week | Dates | Module | Gates passed | Notes |
+|---|---|---|---|---|
+| 1 | | Architecture foundations | 0 / 4 | |
+
+## 11. Change log
+
+| Date | Change | Reason |
+|---|---|---|
+| 2026-12-17 | Plan created | Kickoff |
+| 2026-12-17 | Object storage: MinIO → **RustFS 1.0.7** | MinIO's Docker images are no longer published (pull fails). RustFS is Apache-2.0, S3-compatible, same ports. Code only uses the S3 API, so this is a config-only change. |
+| 2026-12-17 | Postgres image: `pgvector/pgvector:pg17` | Includes pgvector now, so Module 6 needs no database migration. |
+| 2026-12-17 | Docker Engine inside WSL2 (Ubuntu on D:), not Docker Desktop | Laptop has little C: space and 8 GB RAM; Docker Desktop is too heavy. |
+| 2026-12-17 | Host ports: Postgres **5433**, Redis **6380** | Windows already runs Postgres 18 on 5432 and Memurai (Windows Redis) on 6379. |
+| 2026-12-17 | WSL idle shutdown disabled (`.wslconfig`) | WSL stopped Ubuntu when idle, taking the containers down. Run `wsl --shutdown` to free RAM when done for the day. |

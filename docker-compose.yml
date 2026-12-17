@@ -1,0 +1,85 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# Secure Video Infrastructure: local development stack
+#
+#   Start:   wsl docker compose up -d
+#   Status:  wsl docker compose ps
+#   Logs:    wsl docker compose logs <service>
+#   Stop:    wsl docker compose down        (data is KEPT)
+#   Reset:   wsl docker compose down -v     (data is DELETED)
+#
+# YAML basics: indentation (2 spaces, never tabs) shows what belongs to what.
+# "key: value" is a setting, "- item" is one entry in a list, "#" starts a comment.
+# ${NAME} is replaced with the value of NAME from the .env file.
+# ─────────────────────────────────────────────────────────────────────────────
+
+services:
+
+  # ── PostgreSQL: source of truth for all state (videos, renditions, users) ──
+  postgres:
+    image: pgvector/pgvector:pg17          # Postgres 17 + pgvector (needed in Module 6)
+    container_name: svi-postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    ports:
+      - "${POSTGRES_PORT}:5432"            # Windows 5433 → container 5432 (5432 is your Windows Postgres)
+    volumes:
+      - pgdata:/var/lib/postgresql/data    # named volume: data survives `down`
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  # ── Redis: backing store for the BullMQ job queue ──
+  redis:
+    image: redis:7-alpine
+    container_name: svi-redis
+    command:
+      - redis-server
+      - --appendonly                       # write every change to disk, so queued jobs
+      - "yes"                              # survive a Redis restart
+      - --maxmemory-policy                 # when memory is full, REFUSE writes instead of
+      - noeviction                         # silently deleting keys (deleted keys = lost jobs)
+    ports:
+      - "${REDIS_PORT}:6379"
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]   # healthy when Redis answers PONG
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  # ── RustFS: S3-compatible object storage (originals, renditions, HLS segments) ──
+  # Replaces MinIO, whose Docker images are no longer published. Our code only
+  # speaks the S3 API, so the storage product can be swapped by changing this block.
+  storage:
+    image: rustfs/rustfs:1.0.7             # pinned version
+    container_name: svi-storage
+    environment:
+      RUSTFS_ACCESS_KEY: ${S3_ACCESS_KEY}
+      RUSTFS_SECRET_KEY: ${S3_SECRET_KEY}
+      RUSTFS_ADDRESS: ":9000"
+      RUSTFS_CONSOLE_ENABLE: "true"
+      RUSTFS_CONSOLE_ADDRESS: ":9001"
+    ports:
+      - "${S3_API_PORT}:9000"              # S3 API: what our code talks to
+      - "${S3_CONSOLE_PORT}:9001"          # web console: what you open in a browser
+    volumes:
+      - storagedata:/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:9000/health/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+# Named volumes live inside the Ubuntu disk on D:\wsl\ubuntu
+volumes:
+  pgdata:
+  redisdata:
+  storagedata:
