@@ -1,0 +1,177 @@
+# Data Model: tables, relationships and why
+
+> The whole database, planned up front, so you can see how the pieces connect before we build them. Each table is **built only in the module that needs it** (scope rule), but designing them together now stops us from painting ourselves into a corner.
+
+---
+
+## 1. Where data lives (the most important rule)
+
+| Store | Holds | If it's lost… |
+|---|---|---|
+| **PostgreSQL** | Who owns what, what state everything is in, every fact we must never get wrong | ❌ Disaster. **Postgres is the source of truth.** |
+| **Object storage (RustFS/S3)** | The bytes: original videos, renditions, HLS segments | Bad, but we know exactly which files should exist (Postgres says so) |
+| **Redis** | Temporary: the job queue, rate-limit counters | ✅ Recoverable. Rebuild from Postgres (outbox pattern, Module 3) |
+
+**Rule:** if two stores disagree, **Postgres wins**. Redis and storage follow what Postgres says.
+
+**Storage keys are derived, not stored.** A video's files always live at predictable paths built from its ID:
+```
+videos/{videoId}/original
+videos/{videoId}/hls/{quality}/index.m3u8
+videos/{videoId}/hls/{quality}/segment_00001.ts
+```
+We don't store these paths in a column: anything that can be calculated from the `id` would just be a second copy that might drift.
+
+---
+
+## 2. Entity-relationship diagram (full plan)
+
+```
+                              ┌──────────────────┐
+                              │      users       │  (Module 5)
+                              │──────────────────│
+                              │ id          PK   │
+                              │ email    UNIQUE  │
+                              │ password_hash    │
+                              │ role             │  creator | viewer
+                              └──┬───────┬────┬──┘
+                   owns 1 ─── N  │       │    │ 1 ─── 1
+                                 │       │    └────────────────► active_devices  (Module 5)
+                                 │       │                       user_id PK/FK, device_id, last_seen_at
+                                 │       │ N ─── M  (may watch)
+                                 │       └──────────► video_access (Module 5)
+                                 │                    user_id FK ┐ composite PK
+                                 ▼                    video_id FK┘
+┌───────────────────┐  1 ── 1  ┌─────────────────────────┐
+│  upload_sessions  │◄─────────│         videos          │  (Module 1: NOW)
+│  (Module 2)       │          │─────────────────────────│
+│ video_id  PK/FK   │          │ id                PK    │
+│ s3_upload_id      │          │ owner_id   FK (Mod 5)   │
+│ part_size_bytes   │          │ title                   │
+│ total_parts       │          │ original_filename       │
+│ expires_at        │          │ content_type            │
+│ completed_at      │          │ size_bytes    BIGINT    │
+└───────────────────┘          │ status    video_status  │
+                               │ failure_reason          │
+                               │ status_changed_at       │
+                               │ created_at / updated_at │
+                               │ deleted_at   (soft del) │
+                               └──┬──────┬──────┬────┬───┘
+                    1 ─── N       │      │      │    │       1 ─── 1
+     renditions (Module 3)  ◄─────┘      │      │    └──────► video_keys (Module 5)
+     id PK, video_id FK,                 │      │             video_id PK/FK, encrypted AES key
+     quality, width, height,             │      │
+     bitrate_kbps, status,               │      │ 1 ─── N
+     attempts, error                     │      └───────────► transcript_segments (Module 6)
+     UNIQUE(video_id, quality)           │                    id PK, video_id FK, start_ms, end_ms,
+                                         │                    text, embedding VECTOR
+                    1 ─── N              │
+     chapters (Module 6)    ◄────────────┘
+     id PK, video_id FK, start_ms, title, summary
+
+ ── watching (Module 4) ─────────────────────────────────────────────────────────
+     watch_progress                          playback_events (append-only, high volume)
+     user_id  FK ┐ composite PK              id BIGSERIAL PK
+     video_id FK ┘                           video_id, user_id, session_id,
+     position_seconds, updated_at            event_type, position_seconds, occurred_at
+
+ ── reliability (Module 3) ──────────────────────────────────────────────────────
+     outbox_events
+     id PK, topic, payload JSONB, created_at, published_at
+```
+
+### Relationship cheat sheet
+
+| Relationship | Type | How it's modeled | Plain English |
+|---|---|---|---|
+| users → videos | **1 : N** | `videos.owner_id` FK | A creator owns many videos |
+| videos → upload_sessions | **1 : 1** | `upload_sessions.video_id` is both PK and FK | Each video has at most one upload in progress |
+| videos → renditions | **1 : N** | `renditions.video_id` FK + `UNIQUE(video_id, quality)` | One video, many qualities, never two 720p rows |
+| users ↔ videos (access) | **N : M** | link table `video_access` with composite PK | Many viewers can watch a video; a viewer can watch many videos |
+| users ↔ videos (progress) | **N : M with data** | `watch_progress` with composite PK + `position_seconds` | "This viewer is 12:34 into this video" |
+| users → active_devices | **1 : 1** | `active_devices.user_id` is PK | The "1 active device per account" rule, enforced by the database |
+| videos → transcript_segments | **1 : N** | `transcript_segments.video_id` FK | A video's transcript is split into searchable chunks |
+
+**Pattern to notice:** a 1:1 relationship is just a 1:N where the **foreign key is also the primary key**, so a second row is impossible. And an N:M relationship always needs a **link table** in SQL. (In MongoDB you'd embed an array; in Postgres arrays of IDs can't have foreign keys.)
+
+---
+
+## 3. Design decisions, explained
+
+### D1. UUID primary keys
+- **Why not `1, 2, 3`?** Sequential IDs leak information: `/videos/41` invites guessing `/videos/42`, and they reveal how many videos exist. UUIDs can also be created anywhere (app, worker) without asking the database.
+- **Tradeoff:** random UUIDs (v4) are scattered, which makes the index slightly less efficient than sequential ones. At our scale that's irrelevant. (Newer time-ordered UUIDv7 fixes it; Postgres 18 can generate them natively, and we're on 17.)
+- **Exception:** `playback_events` uses `BIGSERIAL`. It's a huge internal table that never appears in URLs, so a compact, ordered number is the better fit.
+
+### D2. Renditions get their own table instead of a JSON column on `videos`
+Tempting shortcut: `videos.renditions = {"720p": "ready", "1080p": "failed"}`.
+Why that breaks: two workers finish 480p and 720p at the same moment. Each reads the JSON, changes its own part, and writes it back. **The second write erases the first.** This is the **lost update** problem. With one row per rendition, each worker updates only its own row, so nothing is overwritten. It's also what makes per-rendition retries (checkpointing, ADR D9) possible.
+
+### D3. Status as a Postgres enum
+The database itself rejects `'procesing'` (typo). Allowed *transitions* are enforced in code (the state machine) plus the conditional `UPDATE`, because enums only restrict *values*, not *moves between values*.
+
+### D4. `size_bytes` is `BIGINT`
+Postgres `INTEGER` maxes out at 2,147,483,647 bytes, about **2.1 GB**. Our 8 GB gate video would overflow it. `BIGINT` goes to about 9.2 million terabytes.
+
+### D5. Timestamps are `timestamptz`, set by the database
+`timestamptz` stores an exact moment in time (UTC internally). Plain `timestamp` has no time zone, which causes bugs the day the server's zone differs from the developer's.
+
+### D6. Foreign keys are NOT indexed automatically in Postgres
+A common surprise: Postgres indexes primary keys and unique columns, **not foreign keys**. A query like "all renditions of video X" scans the whole table unless we add an index on `renditions.video_id`. **Rule: every FK we query by gets an index.**
+
+### D7. Partial index for the worker's hot query
+Workers and cleanup jobs constantly ask "which videos are in status X?" but never care about deleted ones:
+```sql
+CREATE INDEX videos_status_active_idx ON videos (status) WHERE deleted_at IS NULL;
+```
+A **partial index** only contains the rows matching the `WHERE`, so it's smaller and faster than indexing everything.
+
+### D8. Mutable state vs append-only history
+- `watch_progress`: **one row per (viewer, video), overwritten** ("where are they now?"). Small, always current.
+- `playback_events`: **a new row for every event, never changed** ("what happened, in order?"). Huge, used for analytics and fraud summaries.
+Same domain, two shapes, because they answer different questions. Append-only tables also often skip foreign keys on purpose: checking an FK on every one of millions of inserts costs time, and an event log should accept the event even if the video was later deleted.
+
+### D9. Soft delete + `ON DELETE` behavior
+Videos are soft-deleted (`deleted_at`), so their child rows stay. When the cleanup job later *hard*-deletes a video, its renditions, segments and chapters go with it (`ON DELETE CASCADE`). They have no meaning without the video.
+
+### D10. `owner_id` arrives in Module 5, not now
+We don't have users until Module 5 (authentication). Adding a foreign key to a table that doesn't exist isn't possible, and building auth now would break our scope rule. When Module 5 adds `users`, a migration adds `videos.owner_id`. This is exactly what migrations are for: **the schema grows as the product grows.**
+
+---
+
+## 4. The table we build now (Module 1)
+
+```sql
+CREATE TYPE video_status AS ENUM ('uploading', 'uploaded', 'processing', 'ready', 'failed');
+
+CREATE TABLE videos (
+  id                 uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  title              text        NOT NULL,
+  original_filename  text        NOT NULL,
+  content_type       text        NOT NULL,
+  size_bytes         bigint      NOT NULL CHECK (size_bytes > 0),
+  status             video_status NOT NULL DEFAULT 'uploading',
+  failure_reason     text,
+  status_changed_at  timestamptz NOT NULL DEFAULT now(),
+  created_at         timestamptz NOT NULL DEFAULT now(),
+  updated_at         timestamptz NOT NULL DEFAULT now(),
+  deleted_at         timestamptz
+);
+
+CREATE INDEX videos_status_active_idx ON videos (status) WHERE deleted_at IS NULL;
+```
+
+(Drizzle generates this SQL from `apps/api/src/db/schema.ts`. The generated migration lives in `apps/api/drizzle/`.)
+
+## 5. Build order
+
+| Module | Tables added |
+|---|---|
+| 1 (now) | `videos` |
+| 2 | `upload_sessions` |
+| 3 | `renditions`, `outbox_events`; heartbeat columns on `videos` |
+| 4 | `watch_progress`, `playback_events` |
+| 5 | `users`, `video_access`, `active_devices`, `video_keys`; `videos.owner_id` |
+| 6 | `transcript_segments`, `chapters` |
+
+The plan can change as we learn. Any change gets a note in the PLAN.md change log.

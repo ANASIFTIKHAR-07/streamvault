@@ -15,7 +15,8 @@ import { logger } from "./logger.js";
 
 // ── PostgreSQL ────────────────────────────────────────────────────────────────
 // A Pool keeps up to `max` open connections and lends them out per query.
-export const db = new pg.Pool({
+// (Application code uses Drizzle's `db` from db/index.ts, which borrows from this pool.)
+export const pgPool = new pg.Pool({
   ...config.postgres,
   max: 10,                        // at most 10 connections from this API instance
   connectionTimeoutMillis: 2_000, // give up if no connection within 2s (don't hang)
@@ -24,7 +25,7 @@ export const db = new pg.Pool({
 
 // An idle connection can die (e.g. Postgres restarts). Without this listener,
 // that error is "unhandled" and crashes the whole Node process.
-db.on("error", (err) => logger.warn({ err }, "postgres: idle client error"));
+pgPool.on("error", (err) => logger.warn({ err }, "postgres: idle client error"));
 
 // ── Redis ─────────────────────────────────────────────────────────────────────
 // This client is for quick commands (health checks, later caching / rate limits).
@@ -58,7 +59,7 @@ export const s3 = new S3Client({
 
 /** Close every connection cleanly. Called on shutdown. */
 export async function closeClients(): Promise<void> {
-  await Promise.allSettled([db.end(), closeRedis()]);
+  await Promise.allSettled([pgPool.end(), closeRedis()]);
   s3.destroy();
 }
 

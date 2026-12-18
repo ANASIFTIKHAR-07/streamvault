@@ -83,10 +83,10 @@ Legend: 📄 = criterion from the artifact · ➕ = extra gate added for learnin
 ### Module 1: Architecture foundations (Week 1)
 **Concepts:** modular monolith vs microservices, control plane vs data plane, state machines in Postgres, migrations
 
-- [ ] ➕ `docker compose up` starts the full stack (API, Postgres, Redis, RustFS) with one command. *Infra services done 2026-12-17; API joins once its skeleton exists.*
-- [ ] ➕ Video status state machine (`uploading → uploaded → processing → ready / failed`); a test proves illegal transitions are rejected
-- [ ] 📄 Architecture diagram v1
-- [ ] 📄 Tradeoff note: why a modular monolith, and why Postgres
+- [x] ➕ `docker compose up` starts the full stack (API, Postgres, Redis, RustFS) with one command. *Evidence 2026-12-18: from empty volumes, all services healthy in 22s; one-shot `setup` job ran migrations + created the bucket; `/health/ready` on :3080 → 200.*
+- [x] ➕ Video status state machine (`uploading → uploaded → processing → ready / failed`); a test proves illegal transitions are rejected. *Evidence: 39 tests pass (all 25 status pairs, DB enum rejects bad values, 2 concurrent claims → exactly 1 wins, 10 workers × 20 videos → 1 winner each). Naive read-then-write demo: 10 of 10 workers "won" the same video.*
+- [x] 📄 Architecture diagram v1 (`docs/decisions/0001-architecture.md`)
+- [x] 📄 Tradeoff note: why a modular monolith, and why Postgres (ADR 0001, D4 + D13; data model in `docs/architecture/data-model.md`)
 
 ### Module 2: Large uploads (Weeks 2–3)
 **Concepts:** presigned URLs, multipart/resumable uploads, idempotency keys, partial failure
@@ -181,7 +181,7 @@ Changing this plan itself (adding or removing a gate, changing the stack) needs 
 
 | Week | Dates | Module | Gates passed | Notes |
 |---|---|---|---|---|
-| 1 | | Architecture foundations | 0 / 4 | |
+| 1 | 2026-12-17 → 2026-12-18 | Architecture foundations | **4 / 4** ✅ | Setup hurdles: Docker via WSL on D:, MinIO → RustFS, port clashes (5432, 6379). Self-check questions in ADR 0001 still to answer. |
 
 ## 11. Change log
 

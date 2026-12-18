@@ -9,7 +9,9 @@
     "node": ">=22"
   },
   "scripts": {
-    "setup": "npm run setup:storage --workspace=@streamvault/api",
+    "setup": "npm run db:migrate --workspace=@streamvault/api && npm run setup:storage --workspace=@streamvault/api",
+    "db:generate": "npm run db:generate --workspace=@streamvault/api",
+    "db:migrate": "npm run db:migrate --workspace=@streamvault/api",
     "dev:api": "npm run dev --workspace=@streamvault/api",
     "test": "npm run test --workspaces --if-present",
     "typecheck": "npm run typecheck --workspaces --if-present",

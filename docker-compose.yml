@@ -78,6 +78,52 @@ services:
       retries: 10
     restart: unless-stopped
 
+  # ── setup: ONE-SHOT job that runs migrations + creates the bucket, then exits ──
+  # Why a separate job instead of migrating when the API starts? With several API
+  # copies running, they would all try to migrate at once. One job, run once,
+  # before any API starts, avoids that race.
+  setup:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    image: streamvault-api:dev
+    container_name: svi-setup
+    env_file: .env
+    environment: &internal-addresses
+      # Inside Docker, services find each other by SERVICE NAME on their INTERNAL port.
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: "5432"
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      S3_ENDPOINT: http://storage:9000
+    command: ["sh", "-c", "node dist/db/migrate.js && node dist/scripts/setup-storage.js"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      storage: { condition: service_healthy }
+    restart: "no"
+
+  # ── API: the control plane ──
+  api:
+    image: streamvault-api:dev          # same image the setup job builds
+    pull_policy: never                  # it's built locally; never try to download it
+    container_name: svi-api
+    env_file: .env
+    environment: *internal-addresses
+    ports:
+      # 3080 on Windows, so it doesn't clash with `npm run dev:api` on 3000
+      - "${API_DOCKER_PORT}:3000"
+    healthcheck:
+      # The image has no curl; Node's built-in fetch does the same job.
+      test: ["CMD", "node", "-e", "fetch('http://localhost:3000/health/ready').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    depends_on:
+      setup: { condition: service_completed_successfully }   # only after migrations succeeded
+      redis: { condition: service_healthy }
+    restart: unless-stopped
+
 # Named volumes live inside the Ubuntu disk on D:\wsl\ubuntu
 volumes:
   pgdata:

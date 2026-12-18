@@ -54,6 +54,9 @@ streamvault/                      (local folder: D:\secure-video-infra)
 ├── apps/
 │   ├── api/                      ── CONTROL PLANE ──
 │   │   ├── package.json          the API's own dependencies and scripts
+│   │   ├── Dockerfile            multi-stage image build
+│   │   ├── drizzle/              GENERATED SQL migrations (never edit after applying)
+│   │   ├── test/                 unit + integration tests (run against svi_test)
 │   │   └── src/
 │   │       ├── server.ts         entry point: wires everything together
 │   │       ├── config.ts         validated settings (fail fast)
@@ -61,9 +64,9 @@ streamvault/                      (local folder: D:\secure-video-infra)
 │   │       ├── clients.ts        Postgres / Redis / S3 connections (created once)
 │   │       ├── health.ts         /health/live and /health/ready
 │   │       ├── scripts/          one-off commands (setup-storage.ts)
-│   │       ├── db/               (next) Drizzle schema + migrations
-│   │       └── modules/          (coming) one folder per feature area
-│   │           ├── videos/       state machine, video records
+│   │       ├── db/               schema.ts (tables), index.ts (Drizzle), migrate.ts
+│   │       └── modules/          one folder per feature area
+│   │           ├── videos/       state-machine.ts, repository.ts, service.ts
 │   │           ├── uploads/      Module 2: multipart uploads
 │   │           ├── auth/         Module 5: users, login
 │   │           └── playback/     Module 5: signed playback
@@ -147,7 +150,10 @@ Every feature from now on follows the same steps, in this order:
 |---|---|
 | Start infrastructure | `npm run infra:up` |
 | Check infrastructure | `npm run infra:ps` |
-| Create the storage bucket (safe to repeat) | `npm run setup` |
+| Apply migrations + create the bucket (safe to repeat) | `npm run setup` |
+| Generate a migration after editing `src/db/schema.ts` | `npm run db:generate` |
+| Apply new migrations only | `npm run db:migrate` |
+| Rebuild + start everything, API container included (API on :3080) | `wsl docker compose up -d --build` |
 | Run the API (auto-restarts on save) | `npm run dev:api` |
 | Type-check everything | `npm run typecheck` |
 | Run tests | `npm test` |

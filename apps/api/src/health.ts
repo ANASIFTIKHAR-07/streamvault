@@ -10,7 +10,7 @@
 import type { FastifyInstance } from "fastify";
 import { HeadBucketCommand } from "@aws-sdk/client-s3";
 import { config } from "./config.js";
-import { db, redis, s3 } from "./clients.js";
+import { pgPool, redis, s3 } from "./clients.js";
 
 const CHECK_TIMEOUT_MS = 2_000;
 
@@ -68,7 +68,7 @@ function describeError(err: unknown): string {
 }
 
 // ── The individual checks: each is the cheapest call that proves the dependency works ──
-const checkPostgres = () => db.query("SELECT 1");
+const checkPostgres = () => pgPool.query("SELECT 1");
 const checkRedis = () => redis.ping();
 const checkStorage = () => s3.send(new HeadBucketCommand({ Bucket: config.s3.bucket }));
 
