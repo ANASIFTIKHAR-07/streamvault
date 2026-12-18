@@ -8,15 +8,18 @@
  *   3. When in doubt, look at what storage really has before deciding.
  */
 import { config } from "../../config.js";
-import { db } from "../../db/index.js";
-import type { UploadSession, Video, VideoStatus } from "../../db/schema.js";
-import { logger } from "../../logger.js";
 import {
   createVideo,
+  db,
   getVideo,
+  logger,
+  outbox,
   transitionStatus,
   type CreateVideoInput,
-} from "../videos/service.js";
+  type UploadSession,
+  type Video,
+  type VideoStatus,
+} from "@streamvault/shared";
 import { checkParts, countParts, expectedPartSize } from "./parts.js";
 import * as repo from "./repository.js";
 import * as storage from "./storage.js";
@@ -184,6 +187,8 @@ async function finish(videoId: string): Promise<CompleteResult> {
     if (!(await repo.markCompleted(videoId, tx))) return false;
     const moved = await transitionStatus(videoId, "uploading", "uploaded", { executor: tx });
     if (!moved.ok) throw new Error(`cannot finish upload ${videoId}: ${moved.reason}`); // rolls back
+    // "Please process this video", in the same transaction: both are saved or neither.
+    await outbox.add("prepare", [videoId], { executor: tx });
     return true;
   });
   if (won) {

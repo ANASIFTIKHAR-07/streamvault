@@ -10,7 +10,7 @@
 import type { FastifyInstance } from "fastify";
 import { HeadBucketCommand } from "@aws-sdk/client-s3";
 import { config } from "./config.js";
-import { pgPool, redis, s3 } from "./clients.js";
+import { pgPool, redis, s3 } from "@streamvault/shared";
 
 const CHECK_TIMEOUT_MS = 2_000;
 

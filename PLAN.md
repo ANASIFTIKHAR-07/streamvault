@@ -91,7 +91,7 @@ Legend: 📄 = criterion from the artifact · ➕ = extra gate added for learnin
 ### Module 2: Large uploads (Weeks 2–3)
 **Concepts:** presigned URLs, multipart/resumable uploads, idempotency keys, partial failure
 
-- [ ] 📄 **An 8GB upload survives a network cut and resumes without starting over**
+- [x] 📄 **An 8GB upload survives a network cut and resumes without starting over**. *Evidence 2026-12-19: 8 GB (820 parts) from the browser; API and storage cut off the network for 45s at 21%, with a pause and resume during the outage. It continued from part 174 and finished. Read back from storage: all 8,192 MB correct and in order. The API received about 2 MB in total.*
 - [x] ➕ File bytes never pass through the API server (proven with logs). *Evidence 2026-12-18: three 400 MB uploads through the Docker stack; the API container received about 0.1 MB for each (container network counters). The API also refuses bodies over 1 MB.*
 - [x] ➕ A duplicate "complete upload" request creates exactly one video. *Evidence: 5 simultaneous + 1 later request → all succeed, 1 video. Also tested: crash between the storage join and the Postgres update.*
 - [x] ➕ Abandoned uploads are cleaned up automatically. *Evidence: tests for expiry, failed deletion + retry, and cleanup racing with complete; also ran in Docker on a 200 MB upload left half finished (its expiry was moved up by hand).*
@@ -99,11 +99,11 @@ Legend: 📄 = criterion from the artifact · ➕ = extra gate added for learnin
 ### Module 3: Async processing (Weeks 4–5)
 **Concepts:** queues, at-least-once delivery, idempotent workers, retries with backoff, dead-letter queues, outbox pattern, FFmpeg
 
-- [ ] 📄 **4+ renditions per video** (e.g. 240p / 480p / 720p / 1080p)
-- [ ] 📄 **Transcoding scales with workers**: throughput measured with 1, 2 and 4 workers and recorded
-- [ ] ➕ Killing a worker mid-transcode → the job retries and completes with no duplicate or corrupt output
-- [ ] ➕ A broken input file lands in the dead-letter queue instead of retrying forever
-- [ ] ➕ Redis down during upload completion → the video is still processed once Redis returns (outbox)
+- [x] 📄 **4+ renditions per video** (e.g. 240p / 480p / 720p / 1080p). *Evidence 2026-12-19: a 60s 1080p video through the Docker stack gave all four, each decoded fully without errors; watchable after 71s, complete after 144s.*
+- [x] 📄 **Transcoding scales with workers**: throughput measured with 1, 2 and 4 workers and recorded. *Evidence: `docs/benchmarks/0001-transcoding-workers.md`. 2 workers: 1.39×, 4 workers: 1.37×. The limit is this laptop's single physical core, not the design; repeat on real servers in Module 7.*
+- [x] ➕ Killing a worker mid-transcode → the job retries and completes with no duplicate or corrupt output. *Evidence: `docker kill` mid-transcode → another worker finished it, 4 rows, all files decode. Also a worker frozen until it lost its job: it woke up and stopped itself.*
+- [x] ➕ A broken input file lands in the dead-letter queue instead of retrying forever. *Evidence: a cut-off MP4 failed on the first check and is listed by `npm run jobs failed`.*
+- [x] ➕ Redis down during upload completion → the video is still processed once Redis returns (outbox). *Evidence: Redis stopped, upload completed, event waited in the outbox; ready 72s after Redis came back.*
 
 ### Module 4: Streaming delivery (Week 6)
 **Concepts:** HLS segments and manifests, bitrate ladders, adaptive switching, CDN caching and cache keys
@@ -182,7 +182,8 @@ Changing this plan itself (adding or removing a gate, changing the stack) needs 
 | Week | Dates | Module | Gates passed | Notes |
 |---|---|---|---|---|
 | 1 | 2026-12-17 → 2026-12-18 | Architecture foundations | **4 / 4** ✅ | Setup hurdles: Docker via WSL on D:, MinIO → RustFS, port clashes (5432, 6379). Self-check questions in ADR 0001 still to answer. |
-| 2 | 2026-12-18 → | Large uploads | **3 / 4** | Upload API done, 82 tests pass. Left: upload page with pause/resume, then the 8 GB gate. 400 MB already survives a killed client and resumes. |
+| 2 | 2026-12-18 → 2026-12-19 | Large uploads | **4 / 4** ✅ | Upload API and upload page done, 95 tests pass. In the browser, 1.5 GB survived storage being stopped and then frozen for 38s; 8 GB survived a full network cut. |
+| 3 | 2026-12-19 | Async processing | **5 / 5** ✅ | Outbox, one job per quality, heartbeats with claim ids, dead-letter queue. A dead worker's job restarts after about 2 minutes. |
 
 ## 11. Change log
 
@@ -195,4 +196,6 @@ Changing this plan itself (adding or removing a gate, changing the stack) needs 
 | 2026-12-17 | Host ports: Postgres **5433**, Redis **6380** | Windows already runs Postgres 18 on 5432 and Memurai (Windows Redis) on 6379. |
 | 2026-12-17 | WSL idle shutdown disabled (`.wslconfig`) | WSL stopped Ubuntu when idle, taking the containers down. Run `wsl --shutdown` to free RAM when done for the day. |
 | 2026-12-18 | New terminal status `expired`; `uploading → failed` removed | An abandoned upload has no file, so it must not reach the retry path `failed → uploaded` (ADR 0002 D6). |
+| 2026-12-19 | Shared code moved to `packages/shared` | API and worker need the same schema, state machine and rules. |
+| 2026-12-19 | Transition `processing → uploaded` removed, `uploaded → failed` added | Dead workers are handled per rendition; unusable files fail at the check (ADR 0003). |
 | 2026-12-18 | Claude writes the code; you own the design decisions | Your choice: focus on system design and data modeling. |

@@ -1,18 +1,22 @@
-﻿{
+{
   "name": "streamvault",
   "private": true,
   "description": "Secure video infrastructure: resumable uploads, queued FFmpeg transcoding, adaptive HLS streaming, signed playback and AI search inside videos.",
   "workspaces": [
+    "packages/*",
     "apps/*"
   ],
   "engines": {
     "node": ">=22"
   },
   "scripts": {
-    "setup": "npm run db:migrate --workspace=@streamvault/api && npm run setup:storage --workspace=@streamvault/api",
-    "db:generate": "npm run db:generate --workspace=@streamvault/api",
-    "db:migrate": "npm run db:migrate --workspace=@streamvault/api",
+    "setup": "npm run db:migrate && npm run setup:storage --workspace=@streamvault/api",
+    "db:generate": "npm run db:generate --workspace=@streamvault/shared",
+    "db:migrate": "npm run db:migrate --workspace=@streamvault/shared",
     "dev:api": "npm run dev --workspace=@streamvault/api",
+    "dev:worker": "npm run dev --workspace=@streamvault/worker",
+    "jobs": "npm run --silent jobs --workspace=@streamvault/worker --",
+    "dev:web": "npm run dev --workspace=@streamvault/web",
     "test": "npm run test --workspaces --if-present",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "infra:up": "wsl docker compose up -d",

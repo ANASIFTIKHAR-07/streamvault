@@ -4,7 +4,8 @@
  */
 import Fastify, { type FastifyError } from "fastify";
 import { healthRoutes } from "./health.js";
-import { logger } from "./logger.js";
+import { logger } from "@streamvault/shared";
+import { videoRoutes } from "./modules/videos/routes.js";
 import { uploadRoutes } from "./modules/uploads/routes.js";
 
 export async function buildApp() {
@@ -20,5 +21,6 @@ export async function buildApp() {
 
   await app.register(healthRoutes);
   await app.register(uploadRoutes);
+  await app.register(videoRoutes);
   return app;
 }

@@ -1,11 +1,11 @@
 /**
  * cleanup-job.ts: runs the upload cleanup on a timer, starting right away.
  *
- * It lives in the API process for now; Module 3 moves it to the worker. Several API
- * copies may run it at once: each session is claimed atomically in Postgres.
+ * It lives in the API because it belongs to the uploads module. Several API copies
+ * may run it at once: each session is claimed atomically in Postgres.
  */
 import { config } from "../../config.js";
-import { logger } from "../../logger.js";
+import { logger } from "@streamvault/shared";
 import { cleanupUploads } from "./service.js";
 
 /** Returns a function that stops the timer and waits for a pass in progress. */

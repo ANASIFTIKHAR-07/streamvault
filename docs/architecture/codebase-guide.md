@@ -32,9 +32,9 @@
 | **Drizzle ORM** | Talk to Postgres from TypeScript; schema + migrations | Mongoose |
 | **pg** | Low-level Postgres driver (Drizzle uses it underneath) | MongoDB driver |
 | **Redis + ioredis** | Fast in-memory store; backing for the job queue | (none in basic MERN) |
-| **BullMQ** *(Module 3)* | Job queue: API adds jobs, worker processes them | (none) |
+| **BullMQ** | Job queue: spreads the work over the workers | (none) |
 | **RustFS + AWS S3 SDK** | Store video files; the same code works with AWS S3 later | Multer + local disk |
-| **FFmpeg** *(Module 3)* | Transcode video into 240p/480p/720p/1080p, package HLS | (none) |
+| **FFmpeg** | Transcode video into 240p/480p/720p/1080p, package HLS | (none) |
 | **React + hls.js** *(Module 4)* | Creator dashboard + video player with adaptive quality | React |
 | **pgvector** *(Module 6)* | Store AI embeddings in Postgres for "search inside video" | (none) |
 | **pino** | Structured JSON logs | console.log / morgan |
@@ -55,30 +55,44 @@ streamvault/                      (local folder: D:\secure-video-infra)
 │   ├── api/                      ── CONTROL PLANE ──
 │   │   ├── package.json          the API's own dependencies and scripts
 │   │   ├── Dockerfile            multi-stage image build
-│   │   ├── drizzle/              GENERATED SQL migrations (never edit after applying)
 │   │   ├── test/                 unit + integration tests (run against svi_test)
 │   │   └── src/
 │   │       ├── server.ts         entry point: start, background cleanup, shutdown
 │   │       ├── app.ts            builds the Fastify app (tests use it without a port)
-│   │       ├── config.ts         validated settings (fail fast)
-│   │       ├── logger.ts         shared logger
-│   │       ├── clients.ts        Postgres / Redis / S3 connections (created once)
+│   │       ├── config.ts         the API's own settings
 │   │       ├── health.ts         /health/live and /health/ready
 │   │       ├── scripts/          one-off commands (setup-storage.ts)
-│   │       ├── db/               schema.ts (tables), index.ts (Drizzle), migrate.ts
 │   │       └── modules/          one folder per feature area
-│   │           ├── videos/       state-machine.ts, repository.ts, service.ts
+│   │           ├── videos/       routes.ts (its rules are in packages/shared)
 │   │           ├── uploads/      routes, service, repository + storage.ts (S3 calls),
 │   │           │                 parts.ts (part arithmetic), cleanup-job.ts (timer)
 │   │           ├── auth/         Module 5: users, login
 │   │           └── playback/     Module 5: signed playback
 │   │
-│   ├── worker/                   (Module 3) ── PROCESSING PLANE ──
-│   └── web/                      (Module 4) React front end
+│   ├── worker/                   ── PROCESSING PLANE ──
+│   │   └── src/
+│   │       ├── worker.ts         entry point: start, shutdown
+│   │       ├── handlers.ts       what to do with one job
+│   │       ├── media.ts          FFmpeg and ffprobe
+│   │       ├── loops.ts          outbox relay, recovery, housekeeping
+│   │       ├── queues.ts         the BullMQ queues
+│   │       └── jobs-cli.ts       look at failed jobs, retry them
+│   └── web/                      ── REACT FRONT END ── (Vite)
+│       └── src/upload/
+│           ├── UploadPage.tsx    what you see: display and clicks only
+│           ├── useUploader.ts    connects the engine to React
+│           ├── uploader.ts       the engine: parts, pause, resume, retries (no React)
+│           ├── api.ts            network calls
+│           └── saved.ts          remembers unfinished uploads after a refresh
 │
 ├── packages/
-│   └── shared/                   (Module 3) code BOTH api and worker need:
-│                                 db schema, state machine, types
+│   └── shared/                   code BOTH api and worker need
+│       ├── drizzle/              GENERATED SQL migrations (never edit after applying)
+│       └── src/
+│           ├── index.ts          what other packages may use (nothing else)
+│           ├── config.ts, logger.ts, clients.ts
+│           ├── db/               schema.ts (tables), index.ts (Drizzle), migrate.ts
+│           └── modules/          videos/, processing/, outbox.ts
 ├── docs/
 │   ├── decisions/                why we chose things (ADRs)
 │   ├── architecture/             diagrams + this guide
@@ -86,7 +100,7 @@ streamvault/                      (local folder: D:\secure-video-infra)
 └── tests/                        end-to-end tests across apps
 ```
 
-**Why `packages/shared` later?** The worker also changes video status and reads the same tables. If the schema and state machine lived only inside `api`, the worker would need a copy, and two copies drift apart. One shared package means one source of truth.
+**Why `packages/shared`?** The worker also changes video status and reads the same tables. If the schema and state machine lived only inside `api`, the worker would need a copy, and two copies drift apart. One shared package means one source of truth.
 
 ## 4. Inside a feature module: three layers
 
@@ -153,10 +167,14 @@ Every feature from now on follows the same steps, in this order:
 | Start infrastructure | `npm run infra:up` |
 | Check infrastructure | `npm run infra:ps` |
 | Apply migrations + create the bucket (safe to repeat) | `npm run setup` |
-| Generate a migration after editing `src/db/schema.ts` | `npm run db:generate` |
+| Generate a migration after editing `packages/shared/src/db/schema.ts` | `npm run db:generate` |
 | Apply new migrations only | `npm run db:migrate` |
 | Rebuild + start everything, API container included (API on :3080) | `wsl docker compose up -d --build` |
 | Run the API (auto-restarts on save) | `npm run dev:api` |
+| Run 4 workers | `wsl docker compose up -d --scale worker=4` |
+| Run a worker on Windows (needs FFmpeg) | `npm run dev:worker` |
+| Videos that failed, and retry one | `npm run jobs failed`, `npm run jobs retry <videoId>` |
+| Run the web page (http://localhost:5173, uses the API on :3080) | `npm run dev:web` |
 | Type-check everything | `npm run typecheck` |
 | Run tests | `npm test` |
 | Stop infrastructure | `npm run infra:down` |

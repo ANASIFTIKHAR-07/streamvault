@@ -12,11 +12,11 @@ import {
 } from "@aws-sdk/client-s3";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildApp } from "../../src/app.js";
-import { closeClients, pgPool, s3 } from "../../src/clients.js";
+import { closeClients, pgPool, s3 } from "@streamvault/shared";
 import { config } from "../../src/config.js";
 import { cleanupUploads } from "../../src/modules/uploads/service.js";
 import * as storage from "../../src/modules/uploads/storage.js";
-import { deleteVideo, getVideo } from "../../src/modules/videos/service.js";
+import { deleteVideo, getVideo, originalKey } from "@streamvault/shared";
 
 const MB = 1024 ** 2;
 const PART = 5 * MB; // set in vitest.config.ts
@@ -29,7 +29,7 @@ beforeAll(async () => {
   app = await buildApp();
 });
 beforeEach(async () => {
-  await pgPool.query("TRUNCATE videos CASCADE");
+  await pgPool.query("TRUNCATE videos, outbox_events CASCADE");
 });
 afterAll(async () => {
   await app.close();
@@ -87,7 +87,7 @@ async function sessionRow(videoId: string) {
 
 async function unfinishedInStorage(videoId: string): Promise<number> {
   const res = await s3.send(
-    new ListMultipartUploadsCommand({ Bucket, Prefix: storage.originalKey(videoId) }),
+    new ListMultipartUploadsCommand({ Bucket, Prefix: originalKey(videoId) }),
   );
   return res.Uploads?.length ?? 0;
 }
@@ -96,7 +96,7 @@ async function unfinishedInStorage(videoId: string): Promise<number> {
 async function joinThenCrash(videoId: string) {
   const where = {
     Bucket,
-    Key: storage.originalKey(videoId),
+    Key: originalKey(videoId),
     UploadId: (await sessionRow(videoId)).s3_upload_id as string,
   };
   const { Parts } = await s3.send(new ListPartsCommand(where));
@@ -160,7 +160,7 @@ describe("upload and resume", () => {
     await sendParts(id, [2]);
     expect((await complete(id)).json()).toEqual({ videoId: id, status: "uploaded" });
 
-    const file = await s3.send(new GetObjectCommand({ Bucket, Key: storage.originalKey(id) }));
+    const file = await s3.send(new GetObjectCommand({ Bucket, Key: originalKey(id) }));
     const bytes = await file.Body!.transformToByteArray();
     const sha = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
     expect(sha(bytes)).toBe(sha(FILE));
@@ -222,7 +222,7 @@ describe("the lying client", () => {
     await s3.send(
       new UploadPartCommand({
         Bucket,
-        Key: storage.originalKey(id),
+        Key: originalKey(id),
         UploadId: (await sessionRow(id)).s3_upload_id,
         PartNumber: 3,
         Body: Buffer.alloc(2 * MB), // should be 1 MB
@@ -245,6 +245,9 @@ describe("GATE: duplicate complete requests create exactly one video", () => {
     all.push(await complete(id));
     expect(all.map((r) => r.statusCode)).toEqual([200, 200, 200, 200, 200, 200]);
     expect((await pgPool.query("SELECT status FROM videos")).rows).toEqual([{ status: "uploaded" }]);
+    // ...and exactly one request to process it, saved together with the new status.
+    const events = await pgPool.query("SELECT topic, subject_id FROM outbox_events");
+    expect(events.rows).toEqual([{ topic: "prepare", subject_id: id }]);
   });
 });
 

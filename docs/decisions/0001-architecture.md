@@ -84,19 +84,19 @@ We need a system where a creator uploads large videos (up to 8GB+), the system p
 
   ```
   uploading ──► uploaded ──► processing ──► ready
-      │            ▲             │
-      ▼            │ (retry)     ▼
-   expired         └────────── failed
+      │           │  ▲             │
+      ▼           ▼  │ (retry)     ▼
+   expired       failed ◄──────────┘
   ```
 
   | From | To | When |
   |---|---|---|
   | `uploading` | `uploaded` | Upload completed and joined |
   | `uploading` | `expired` | Upload abandoned or rejected; no file exists, so this is final (changed in ADR 0002 D6) |
-  | `uploaded` | `processing` | Worker claims the job |
+  | `uploaded` | `processing` | File checked, one job per quality created |
+  | `uploaded` | `failed` | The file is unusable (ADR 0003) |
   | `processing` | `ready` | Essential renditions done |
   | `processing` | `failed` | Permanent failure, or retries exhausted |
-  | `processing` | `uploaded` | Worker heartbeat lost (stuck job recovery, Module 3) |
   | `failed` | `uploaded` | Manual retry (original is still in storage, no re-upload) |
 
   Every other transition is illegal and must be rejected.

@@ -58,11 +58,11 @@ We don't store these paths in a column: anything that can be calculated from the
                                │ deleted_at   (soft del) │
                                └──┬──────┬──────┬────┬───┘
                     1 ─── N       │      │      │    │       1 ─── 1
-     renditions (Module 3)  ◄─────┘      │      │    └──────► video_keys (Module 5)
-     id PK, video_id FK,                 │      │             video_id PK/FK, encrypted AES key
+     renditions (Mod 3: DONE) ◄───┘      │      │    └──────► video_keys (Module 5)
+     id PK, video_id FK, essential,      │      │             video_id PK/FK, encrypted AES key
      quality, width, height,             │      │
-     bitrate_kbps, status,               │      │ 1 ─── N
-     attempts, error                     │      └───────────► transcript_segments (Module 6)
+     bitrate_kbps, status, claim_id,     │      │ 1 ─── N
+     heartbeat_at, attempts, error       │      └───────────► transcript_segments (Module 6)
      UNIQUE(video_id, quality)           │                    id PK, video_id FK, start_ms, end_ms,
                                          │                    text, embedding VECTOR
                     1 ─── N              │
@@ -75,9 +75,9 @@ We don't store these paths in a column: anything that can be calculated from the
      video_id FK ┘                           video_id, user_id, session_id,
      position_seconds, updated_at            event_type, position_seconds, occurred_at
 
- ── reliability (Module 3) ──────────────────────────────────────────────────────
+ ── reliability (Module 3: DONE) ──────────────────────────────────────────────────────
      outbox_events
-     id PK, topic, payload JSONB, created_at, published_at
+     id BIGSERIAL PK, topic, subject_id, available_at, created_at, published_at
 ```
 
 ### Relationship cheat sheet
@@ -194,13 +194,78 @@ What to notice:
 - **The partial index stays small:** finished uploads drop out of it, so the cleanup query stays fast with a million old videos.
 - **There is no `upload_parts` table:** storage knows which parts arrived; a copy here could only drift (ADR 0002 D2).
 
-## 5. Build order
+### `renditions` (Module 3)
+
+```sql
+CREATE TABLE renditions (
+  id                uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  video_id          uuid    NOT NULL REFERENCES videos(id) ON DELETE CASCADE,
+  quality           text    NOT NULL,          -- '720p'
+  width, height, bitrate_kbps  integer NOT NULL, -- the plan
+  essential         boolean NOT NULL,          -- must be done before the video is ready
+  status            rendition_status NOT NULL DEFAULT 'pending',
+  attempts          integer NOT NULL DEFAULT 0,
+  claim_id          uuid,                      -- who may save results right now
+  heartbeat_at      timestamptz,               -- last sign of life
+  progress_percent  integer NOT NULL DEFAULT 0,
+  size_bytes        bigint,
+  error             text,
+  created_at, started_at, finished_at  timestamptz,
+  UNIQUE (video_id, quality),
+  CHECK ((status = 'processing') = (claim_id IS NOT NULL AND heartbeat_at IS NOT NULL))
+);
+CREATE INDEX ... ON renditions (heartbeat_at) WHERE status = 'processing';
+CREATE INDEX ... ON renditions (created_at)   WHERE status = 'pending';
+```
+
+What to notice:
+- **`UNIQUE (video_id, quality)` does three jobs:** no duplicate 720p, safe to run the plan twice, and (because `video_id` comes first) it's also the index for "all renditions of video X".
+- **The `CHECK` ties columns together:** a row can't be `processing` without an owner, or have an owner while it's finished.
+- **`quality` is text, `status` is an enum.** New qualities are expected (1440p), and text needs no migration. A new status changes the logic, so there a migration is welcome.
+
+### `outbox_events` (Module 3)
+
+```sql
+CREATE TABLE outbox_events (
+  id            bigserial PRIMARY KEY,
+  topic         text        NOT NULL,   -- prepare | transcode | dead_letter
+  subject_id    uuid        NOT NULL,   -- a video or a rendition
+  available_at  timestamptz NOT NULL DEFAULT now(),  -- in the future = delayed retry
+  created_at    timestamptz NOT NULL DEFAULT now(),
+  published_at  timestamptz
+);
+CREATE INDEX ... ON outbox_events (available_at) WHERE published_at IS NULL;
+CREATE INDEX ... ON outbox_events (subject_id, topic);
+```
+
+No foreign key, because `subject_id` points at different tables. It's a message, not a relationship.
+
+New on `videos`: `duration_ms`, `width`, `height` (found by the file check) and `prepare_attempts`.
+
+## 5. How this schema scales
+
+Scalable means: **more load is handled by adding machines, not by redesigning tables.** These are the choices that make it possible:
+
+| Choice | What it prevents as we grow |
+|---|---|
+| **One row per unit of work** (`renditions`, not a JSON column) | Workers overwriting or waiting for each other |
+| **Claim with one conditional `UPDATE`** | Needing a central "manager" that hands out work, and can die |
+| **`SKIP LOCKED` in the outbox** | Workers standing in line for the same rows |
+| **Partial indexes** on unfinished rows only | The "what's next?" query getting slower with every finished video. With 10 million renditions and 50 waiting, the index holds 50 rows |
+| **Files in storage, only facts in Postgres** | A database of terabytes |
+| **Progress written every 10s, not on every change** | Thousands of useless writes per minute |
+| **Old outbox rows deleted after 7 days** | A table that only ever grows |
+| **No process keeps state in memory** | Being stuck with one API and one worker |
+
+**What would break first?** Not these tables, but the CPU for FFmpeg: add workers. Much later, `playback_events` (Module 4): one row every few seconds per viewer. That one we'll design for size from the first day.
+
+## 6. Build order
 
 | Module | Tables added |
 |---|---|
 | 1 ✅ | `videos` |
 | 2 ✅ | `upload_sessions`; `expired` status |
-| 3 | `renditions`, `outbox_events`; heartbeat columns on `videos` |
+| 3 ✅ | `renditions`, `outbox_events`; file facts on `videos` |
 | 4 | `watch_progress`, `playback_events` |
 | 5 | `users`, `video_access`, `active_devices`, `video_keys`; `videos.owner_id` |
 | 6 | `transcript_segments`, `chapters` |

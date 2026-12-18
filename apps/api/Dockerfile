@@ -14,10 +14,13 @@ WORKDIR /app
 # Copy ONLY the dependency manifests first. Docker caches each step: as long as
 # these files don't change, `npm ci` is skipped on rebuilds, even if code changed.
 COPY package.json package-lock.json ./
+COPY packages/shared/package.json packages/shared/
 COPY apps/api/package.json apps/api/
-RUN npm ci --workspace=@streamvault/api
+RUN npm ci --workspace=@streamvault/api --workspace=@streamvault/shared
 
 COPY tsconfig.base.json ./
+COPY packages/shared packages/shared
+RUN npm run build --workspace=@streamvault/shared
 COPY apps/api apps/api
 RUN npm run build --workspace=@streamvault/api
 
@@ -27,11 +30,13 @@ ENV NODE_ENV=production
 WORKDIR /app
 
 COPY package.json package-lock.json ./
+COPY packages/shared/package.json packages/shared/
 COPY apps/api/package.json apps/api/
-RUN npm ci --workspace=@streamvault/api --omit=dev && npm cache clean --force
+RUN npm ci --workspace=@streamvault/api --workspace=@streamvault/shared --omit=dev && npm cache clean --force
 
 COPY --from=build /app/apps/api/dist apps/api/dist
-COPY apps/api/drizzle apps/api/drizzle
+COPY --from=build /app/packages/shared/dist packages/shared/dist
+COPY packages/shared/drizzle packages/shared/drizzle
 
 # Don't run as root: if the app were compromised, the attacker gets a limited user.
 USER node

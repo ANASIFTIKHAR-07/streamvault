@@ -96,7 +96,7 @@ services:
       REDIS_HOST: redis
       REDIS_PORT: "6379"
       S3_ENDPOINT: http://storage:9000
-    command: ["sh", "-c", "node dist/db/migrate.js && node dist/scripts/setup-storage.js"]
+    command: ["sh", "-c", "node ../../packages/shared/dist/db/migrate.js && node dist/scripts/setup-storage.js"]
     depends_on:
       postgres: { condition: service_healthy }
       storage: { condition: service_healthy }
@@ -121,6 +121,22 @@ services:
       start_period: 10s
     depends_on:
       setup: { condition: service_completed_successfully }   # only after migrations succeeded
+      redis: { condition: service_healthy }
+    restart: unless-stopped
+
+  # ── worker: the processing plane (FFmpeg) ──
+  # No container_name on purpose: names must be unique, and we want several of these:
+  #   wsl docker compose up -d --scale worker=4
+  worker:
+    build:
+      context: .
+      dockerfile: apps/worker/Dockerfile
+    image: streamvault-worker:dev
+    env_file: .env
+    environment: *internal-addresses
+    init: true                          # cleans up after FFmpeg processes that were killed
+    depends_on:
+      setup: { condition: service_completed_successfully }
       redis: { condition: service_healthy }
     restart: unless-stopped
 

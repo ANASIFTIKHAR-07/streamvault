@@ -6,8 +6,13 @@
  * the same one (complete vs cleanup), Postgres lets exactly one of them win.
  */
 import { and, asc, eq, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
-import { db, type DbOrTx } from "../../db/index.js";
-import { uploadSessions, type NewUploadSession, type UploadSession } from "../../db/schema.js";
+import {
+  db,
+  uploadSessions,
+  type DbOrTx,
+  type NewUploadSession,
+  type UploadSession,
+} from "@streamvault/shared";
 
 const isOpen = and(isNull(uploadSessions.completedAt), isNull(uploadSessions.abortedAt));
 

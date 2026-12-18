@@ -65,16 +65,32 @@ The lock works because `content-length` is part of the signature. **Tested again
 - **What:** `S3_ENDPOINT` is for the API; `S3_PUBLIC_ENDPOINT` is for signed URLs.
 - **Why:** Inside Docker, storage is `http://storage:9000`, which a browser can't reach. The host is part of the signature, so it can't be swapped afterwards.
 
-### D8. Cleanup runs inside the API for now
-- **What:** Every 10 minutes and at startup. Several API copies may run it at once, because each session is claimed with a conditional update (ADR 0001 D7). Module 3 moves it to the worker.
+### D8. Cleanup runs inside the API
+- **What:** Every 10 minutes and at startup. Several API copies may run it at once, because each session is claimed with a conditional update (ADR 0001 D7). Module 3 kept it here (see ADR 0003).
+
+### D9. The browser asks, it never remembers
+- **What:** Whether after a pause, a refresh or a crash, the page asks the server which parts arrived and sends the rest. Only the video id and the file's name, size and date are saved in the browser.
+- **Why:** Three situations, one code path. And a browser's own list of "parts I sent" can be wrong: the answer to the last one may have been lost.
+- **Limit:** A web page may not reopen a file by itself, so after a refresh the user picks the same file again.
+
+### D10. Retry temporary failures forever, stop on permanent ones
+- **Temporary** (no connection, server restarting): retry with growing, slightly random waits (1s, 2s, 4s ... at most 30s). Random, so thousands of clients don't all return in the same second.
+- **Permanent** (file too large, upload expired, file changed): stop and explain.
+- **Silence counts as failure:** a pulled cable often gives no error, so a part with no progress for 30 seconds is sent again.
+
+### D11. Two different CORS answers
+- **API:** no CORS needed. The page calls `/api`, and the dev server forwards it, so the browser sees one address.
+- **Storage:** CORS allows `PUT` from `WEB_ORIGIN` only, because parts go straight from the page to another address.
+- CORS doesn't protect the bucket (only browsers obey it). The signed URLs do.
 
 ## Known limits
 - **No login until Module 5.** Anyone who can reach the API can start uploads. Local use only.
 - **Retried `POST /uploads`** creates a second, empty upload. It costs almost nothing and expires after 24 hours.
-- **Clients must retry failed parts.** One connection reset by storage showed up in Docker testing and did not recur in three more runs; cause not found.
+- **One connection reset** by storage showed up in Docker testing and did not recur; cause not found. The page retries such failures.
 
 ## ✏️ Self-check
 1. Why can't the API just count the bytes as they arrive?
 2. The server crashes right after storage joins the parts. Who fixes it, and how?
 3. Why does cleanup update Postgres before deleting from storage?
 4. Why is there no `upload_parts` table?
+5. Why does the page wait longer after each failed try, and why is part of the wait random?

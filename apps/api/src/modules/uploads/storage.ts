@@ -15,14 +15,12 @@ import {
   UploadPartCommand,
 } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
-import { s3, s3Presigner } from "../../clients.js";
+import { originalKey, s3 } from "@streamvault/shared";
 import { config } from "../../config.js";
+import { s3Presigner } from "../../presigner.js";
 import type { StoredPart } from "./parts.js";
 
 const Bucket = config.s3.bucket;
-
-/** Calculated from the id, never stored (data-model.md, section 1). */
-export const originalKey = (videoId: string) => `videos/${videoId}/original`;
 
 const isNamed = (err: unknown, ...names: string[]) =>
   err instanceof Error && names.includes(err.name);

@@ -1,7 +1,9 @@
 {
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
-    "noEmit": true
+    "noEmit": true,
+    // Read @streamvault/shared from its TypeScript source, so no build is needed first
+    "customConditions": ["source"]
   },
   "include": ["src", "test", "*.config.ts"]
 }

@@ -6,7 +6,7 @@
  */
 import { config } from "./config.js"; // NodeNext ESM: import with .js even though the file is .ts
 import { buildApp } from "./app.js";
-import { closeClients } from "./clients.js";
+import { closeClients } from "@streamvault/shared";
 import { startUploadCleanup } from "./modules/uploads/cleanup-job.js";
 
 const app = await buildApp();
