@@ -65,14 +65,14 @@ A platform where a creator uploads a large premium video once, and the system **
 Every module follows the same loop:
 
 1. **Learn:** Claude explains the concept: why the problem exists and how real systems solve it.
-2. **Decide:** you write a short design note in `docs/decisions/` covering the options, the choice and the reason.
-3. **Build:** you write the code. Claude reviews it like a senior engineer and gives hints before solutions.
+2. **Decide:** you answer the design questions first; we review them together and record the result in `docs/decisions/`.
+3. **Build:** Claude writes the code and explains it. You focus on system design, schemas and relationships, and review the reasoning.
 4. **Break:** cause failures on purpose (kill the network, crash workers, send duplicates) and fix what breaks.
 5. **Measure and write:** benchmark the work, record the results, and update the README.
 
 **Weekly time split:** about 3h learning · 1h design note · 5–6h building · 1–2h breaking and writing.
 
-**Rule:** Claude does not write the project code unless explicitly asked. Hints come first.
+**Rule:** no module is done until you can explain its design without opening the code.
 
 ## 6. Curriculum and pass gates
 
@@ -92,9 +92,9 @@ Legend: 📄 = criterion from the artifact · ➕ = extra gate added for learnin
 **Concepts:** presigned URLs, multipart/resumable uploads, idempotency keys, partial failure
 
 - [ ] 📄 **An 8GB upload survives a network cut and resumes without starting over**
-- [ ] ➕ File bytes never pass through the API server (proven with logs)
-- [ ] ➕ A duplicate "complete upload" request creates exactly one video
-- [ ] ➕ Abandoned uploads are cleaned up automatically
+- [x] ➕ File bytes never pass through the API server (proven with logs). *Evidence 2026-12-18: three 400 MB uploads through the Docker stack; the API container received about 0.1 MB for each (container network counters). The API also refuses bodies over 1 MB.*
+- [x] ➕ A duplicate "complete upload" request creates exactly one video. *Evidence: 5 simultaneous + 1 later request → all succeed, 1 video. Also tested: crash between the storage join and the Postgres update.*
+- [x] ➕ Abandoned uploads are cleaned up automatically. *Evidence: tests for expiry, failed deletion + retry, and cleanup racing with complete; also ran in Docker on a 200 MB upload left half finished (its expiry was moved up by hand).*
 
 ### Module 3: Async processing (Weeks 4–5)
 **Concepts:** queues, at-least-once delivery, idempotent workers, retries with backoff, dead-letter queues, outbox pattern, FFmpeg
@@ -182,6 +182,7 @@ Changing this plan itself (adding or removing a gate, changing the stack) needs 
 | Week | Dates | Module | Gates passed | Notes |
 |---|---|---|---|---|
 | 1 | 2026-12-17 → 2026-12-18 | Architecture foundations | **4 / 4** ✅ | Setup hurdles: Docker via WSL on D:, MinIO → RustFS, port clashes (5432, 6379). Self-check questions in ADR 0001 still to answer. |
+| 2 | 2026-12-18 → | Large uploads | **3 / 4** | Upload API done, 82 tests pass. Left: upload page with pause/resume, then the 8 GB gate. 400 MB already survives a killed client and resumes. |
 
 ## 11. Change log
 
@@ -193,3 +194,5 @@ Changing this plan itself (adding or removing a gate, changing the stack) needs 
 | 2026-12-17 | Docker Engine inside WSL2 (Ubuntu on D:), not Docker Desktop | Laptop has little C: space and 8 GB RAM; Docker Desktop is too heavy. |
 | 2026-12-17 | Host ports: Postgres **5433**, Redis **6380** | Windows already runs Postgres 18 on 5432 and Memurai (Windows Redis) on 6379. |
 | 2026-12-17 | WSL idle shutdown disabled (`.wslconfig`) | WSL stopped Ubuntu when idle, taking the containers down. Run `wsl --shutdown` to free RAM when done for the day. |
+| 2026-12-18 | New terminal status `expired`; `uploading → failed` removed | An abandoned upload has no file, so it must not reach the retry path `failed → uploaded` (ADR 0002 D6). |
+| 2026-12-18 | Claude writes the code; you own the design decisions | Your choice: focus on system design and data modeling. |

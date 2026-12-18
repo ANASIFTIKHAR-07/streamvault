@@ -29,7 +29,7 @@
 | **Fastify** | HTTP server: routes, request handling, logging | Express |
 | **Zod** | Validate anything from outside (env vars, request bodies) | Joi / express-validator |
 | **PostgreSQL** | Main database: videos, users, renditions, state | MongoDB |
-| **Drizzle ORM** *(next step)* | Talk to Postgres from TypeScript; schema + migrations | Mongoose |
+| **Drizzle ORM** | Talk to Postgres from TypeScript; schema + migrations | Mongoose |
 | **pg** | Low-level Postgres driver (Drizzle uses it underneath) | MongoDB driver |
 | **Redis + ioredis** | Fast in-memory store; backing for the job queue | (none in basic MERN) |
 | **BullMQ** *(Module 3)* | Job queue: API adds jobs, worker processes them | (none) |
@@ -58,7 +58,8 @@ streamvault/                      (local folder: D:\secure-video-infra)
 │   │   ├── drizzle/              GENERATED SQL migrations (never edit after applying)
 │   │   ├── test/                 unit + integration tests (run against svi_test)
 │   │   └── src/
-│   │       ├── server.ts         entry point: wires everything together
+│   │       ├── server.ts         entry point: start, background cleanup, shutdown
+│   │       ├── app.ts            builds the Fastify app (tests use it without a port)
 │   │       ├── config.ts         validated settings (fail fast)
 │   │       ├── logger.ts         shared logger
 │   │       ├── clients.ts        Postgres / Redis / S3 connections (created once)
@@ -67,7 +68,8 @@ streamvault/                      (local folder: D:\secure-video-infra)
 │   │       ├── db/               schema.ts (tables), index.ts (Drizzle), migrate.ts
 │   │       └── modules/          one folder per feature area
 │   │           ├── videos/       state-machine.ts, repository.ts, service.ts
-│   │           ├── uploads/      Module 2: multipart uploads
+│   │           ├── uploads/      routes, service, repository + storage.ts (S3 calls),
+│   │           │                 parts.ts (part arithmetic), cleanup-job.ts (timer)
 │   │           ├── auth/         Module 5: users, login
 │   │           └── playback/     Module 5: signed playback
 │   │

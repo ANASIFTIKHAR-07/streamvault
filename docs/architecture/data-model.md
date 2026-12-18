@@ -43,17 +43,17 @@ We don't store these paths in a column: anything that can be calculated from the
                                  │                    user_id FK ┐ composite PK
                                  ▼                    video_id FK┘
 ┌───────────────────┐  1 ── 1  ┌─────────────────────────┐
-│  upload_sessions  │◄─────────│         videos          │  (Module 1: NOW)
-│  (Module 2)       │          │─────────────────────────│
+│  upload_sessions  │◄─────────│         videos          │  (Module 1: DONE)
+│  (Module 2: DONE) │          │─────────────────────────│
 │ video_id  PK/FK   │          │ id                PK    │
 │ s3_upload_id      │          │ owner_id   FK (Mod 5)   │
 │ part_size_bytes   │          │ title                   │
 │ total_parts       │          │ original_filename       │
 │ expires_at        │          │ content_type            │
 │ completed_at      │          │ size_bytes    BIGINT    │
-└───────────────────┘          │ status    video_status  │
-                               │ failure_reason          │
-                               │ status_changed_at       │
+│ aborted_at        │          │ status    video_status  │
+│ purged_at         │          │ failure_reason          │
+└───────────────────┘          │ status_changed_at       │
                                │ created_at / updated_at │
                                │ deleted_at   (soft del) │
                                └──┬──────┬──────┬────┬───┘
@@ -139,10 +139,13 @@ We don't have users until Module 5 (authentication). Adding a foreign key to a t
 
 ---
 
-## 4. The table we build now (Module 1)
+## 4. The tables built so far
+
+### `videos` (Module 1)
 
 ```sql
 CREATE TYPE video_status AS ENUM ('uploading', 'uploaded', 'processing', 'ready', 'failed');
+-- 'expired' was added by the Module 2 migration
 
 CREATE TABLE videos (
   id                 uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -163,12 +166,40 @@ CREATE INDEX videos_status_active_idx ON videos (status) WHERE deleted_at IS NUL
 
 (Drizzle generates this SQL from `apps/api/src/db/schema.ts`. The generated migration lives in `apps/api/drizzle/`.)
 
+### `upload_sessions` (Module 2)
+
+```sql
+CREATE TABLE upload_sessions (
+  video_id         uuid PRIMARY KEY REFERENCES videos(id) ON DELETE CASCADE,
+  s3_upload_id     text,                  -- NULL until storage has answered
+  part_size_bytes  bigint      NOT NULL CHECK (part_size_bytes > 0),
+  total_parts      integer     NOT NULL CHECK (total_parts BETWEEN 1 AND 10000),
+  expires_at       timestamptz NOT NULL,  -- pushed forward on every activity
+  created_at       timestamptz NOT NULL DEFAULT now(),
+  completed_at     timestamptz,
+  aborted_at       timestamptz,
+  purged_at        timestamptz,           -- storage confirmed the parts are gone
+  CHECK (completed_at IS NULL OR aborted_at IS NULL)
+);
+
+CREATE INDEX upload_sessions_unfinished_idx ON upload_sessions (expires_at)
+  WHERE completed_at IS NULL AND purged_at IS NULL;
+```
+
+What to notice:
+- **The primary key is also the foreign key.** That alone makes it 1:1: a second session for the same video is impossible.
+- **Why not put these columns on `videos`?** They only matter while uploading. Every later query on `videos` would carry six dead columns.
+- **A `CHECK` can protect a rule across columns:** a session can't be both completed and aborted, whatever the code does.
+- **Timestamps instead of flags:** `purged_at` answers "is it done?" *and* "when?", for the same cost as a boolean.
+- **The partial index stays small:** finished uploads drop out of it, so the cleanup query stays fast with a million old videos.
+- **There is no `upload_parts` table:** storage knows which parts arrived; a copy here could only drift (ADR 0002 D2).
+
 ## 5. Build order
 
 | Module | Tables added |
 |---|---|
-| 1 (now) | `videos` |
-| 2 | `upload_sessions` |
+| 1 ✅ | `videos` |
+| 2 ✅ | `upload_sessions`; `expired` status |
 | 3 | `renditions`, `outbox_events`; heartbeat columns on `videos` |
 | 4 | `watch_progress`, `playback_events` |
 | 5 | `users`, `video_access`, `active_devices`, `video_keys`; `videos.owner_id` |

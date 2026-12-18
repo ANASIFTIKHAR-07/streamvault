@@ -10,6 +10,7 @@ import {
   bigint,
   check,
   index,
+  integer,
   pgEnum,
   pgTable,
   text,
@@ -18,7 +19,14 @@ import {
 } from "drizzle-orm/pg-core";
 
 /** The only values `videos.status` may ever hold. The DATABASE rejects anything else. */
-export const VIDEO_STATUSES = ["uploading", "uploaded", "processing", "ready", "failed"] as const;
+export const VIDEO_STATUSES = [
+  "uploading",
+  "uploaded",
+  "processing",
+  "ready",
+  "failed", // processing failed; the original is still in storage, so a retry is possible
+  "expired", // the upload never finished; there is no file, so nothing to retry
+] as const;
 export const videoStatus = pgEnum("video_status", VIDEO_STATUSES);
 
 /** Shorthand for "timestamp with time zone, defaults to now". */
@@ -52,7 +60,52 @@ export const videos = pgTable(
   ],
 );
 
+/**
+ * One row per upload: the bookkeeping for a multipart upload (Module 2).
+ *
+ * 1:1 with videos: `video_id` is BOTH the primary key and a foreign key, so a
+ * second session for the same video is impossible. It's a separate table because
+ * this data only matters while uploading; `videos` stays clean.
+ *
+ * Which PARTS have arrived is not stored here on purpose: the browser sends them
+ * straight to storage, so storage is the only one that really knows.
+ */
+export const uploadSessions = pgTable(
+  "upload_sessions",
+  {
+    videoId: uuid("video_id")
+      .primaryKey()
+      .references(() => videos.id, { onDelete: "cascade" }),
+    // NULL for the short moment between saving our row and storage's answer
+    s3UploadId: text("s3_upload_id"),
+    partSizeBytes: bigint("part_size_bytes", { mode: "number" }).notNull(),
+    totalParts: integer("total_parts").notNull(),
+    expiresAt: timestamptz("expires_at").notNull(), // pushed forward on every activity
+    createdAt: timestamptz("created_at").notNull().defaultNow(),
+
+    // A session ends exactly one way: completed OR aborted (checked below).
+    completedAt: timestamptz("completed_at"),
+    abortedAt: timestamptz("aborted_at"),
+    // Set after storage confirmed the parts are gone. Aborted but not purged = retry.
+    purgedAt: timestamptz("purged_at"),
+  },
+  (table) => [
+    check("upload_sessions_parts_range", sql`${table.totalParts} BETWEEN 1 AND 10000`),
+    check("upload_sessions_part_size_positive", sql`${table.partSizeBytes} > 0`),
+    check(
+      "upload_sessions_one_ending",
+      sql`${table.completedAt} IS NULL OR ${table.abortedAt} IS NULL`,
+    ),
+    // The cleanup job's query: only sessions that may still need work.
+    index("upload_sessions_unfinished_idx")
+      .on(table.expiresAt)
+      .where(sql`${table.completedAt} IS NULL AND ${table.purgedAt} IS NULL`),
+  ],
+);
+
 /** TypeScript types derived from the table, so code and database can't disagree. */
 export type Video = typeof videos.$inferSelect;
 export type NewVideo = typeof videos.$inferInsert;
+export type UploadSession = typeof uploadSessions.$inferSelect;
+export type NewUploadSession = typeof uploadSessions.$inferInsert;
 export type VideoStatus = (typeof VIDEO_STATUSES)[number];

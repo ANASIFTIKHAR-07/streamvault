@@ -31,7 +31,28 @@ const EnvSchema = z.object({
   S3_BUCKET: z.string().min(3),
   S3_ACCESS_KEY: z.string().min(1),
   S3_SECRET_KEY: z.string().min(1),
-});
+  // The address BROWSERS use to reach storage. Inside Docker the API talks to
+  // http://storage:9000, a name that means nothing on the user's machine.
+  S3_PUBLIC_ENDPOINT: z.url(),
+
+  UPLOAD_MAX_BYTES: z.coerce.number().int().positive().default(10 * 1024 ** 3), // 10 GB
+  // S3 rule: every part except the last must be at least 5 MB
+  UPLOAD_PART_BYTES: z.coerce.number().int().min(5 * 1024 ** 2).max(5 * 1024 ** 3).default(10 * 1024 ** 2),
+  UPLOAD_EXPIRY_HOURS: z.coerce.number().positive().default(24), // since the last activity
+  UPLOAD_URL_TTL_SECONDS: z.coerce.number().int().min(60).max(7 * 24 * 3600).default(3600),
+  UPLOAD_CLEANUP_INTERVAL_MINUTES: z.coerce.number().positive().max(24 * 60).default(10),
+})
+  // S3 rule: at most 10,000 parts per upload
+  .refine((e) => Math.ceil(e.UPLOAD_MAX_BYTES / e.UPLOAD_PART_BYTES) <= 10_000, {
+    path: ["UPLOAD_PART_BYTES"],
+    message: "too small: the largest allowed file would need more than 10,000 parts",
+  })
+  // Signing is the activity we can see. A URL that outlives the session would
+  // let an upload expire while it is still running.
+  .refine((e) => e.UPLOAD_URL_TTL_SECONDS < e.UPLOAD_EXPIRY_HOURS * 3600, {
+    path: ["UPLOAD_URL_TTL_SECONDS"],
+    message: "must be shorter than UPLOAD_EXPIRY_HOURS",
+  });
 
 const parsed = EnvSchema.safeParse(process.env);
 
@@ -57,9 +78,17 @@ export const config = {
   redis: { host: env.REDIS_HOST, port: env.REDIS_PORT },
   s3: {
     endpoint: env.S3_ENDPOINT,
+    publicEndpoint: env.S3_PUBLIC_ENDPOINT,
     region: env.S3_REGION,
     bucket: env.S3_BUCKET,
     accessKeyId: env.S3_ACCESS_KEY,
     secretAccessKey: env.S3_SECRET_KEY,
+  },
+  uploads: {
+    maxBytes: env.UPLOAD_MAX_BYTES,
+    partBytes: env.UPLOAD_PART_BYTES,
+    expiryMs: env.UPLOAD_EXPIRY_HOURS * 3_600_000,
+    urlTtlSeconds: env.UPLOAD_URL_TTL_SECONDS,
+    cleanupIntervalMs: env.UPLOAD_CLEANUP_INTERVAL_MINUTES * 60_000,
   },
 } as const;

@@ -3,6 +3,7 @@
  *
  * Tests run against a SEPARATE database (svi_test) so they can create and wipe
  * data freely without touching your development data in `svi`.
+ * Same for storage: a separate bucket.
  */
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
@@ -12,7 +13,10 @@ import { defineConfig } from "vitest/config";
 process.loadEnvFile(fileURLToPath(new URL("../../.env", import.meta.url)));
 process.env.NODE_ENV = "test";
 process.env.POSTGRES_DB = "svi_test";
-process.env.LOG_LEVEL = "warn";
+process.env.LOG_LEVEL = "error"; // tests cause warnings on purpose
+process.env.S3_BUCKET = "streamvault-test";
+process.env.UPLOAD_PART_BYTES = String(5 * 1024 ** 2); // smallest allowed, so test files stay small
+process.env.UPLOAD_MAX_BYTES = String(10 * 1024 ** 3);
 
 export default defineConfig({
   test: {

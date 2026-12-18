@@ -7,17 +7,21 @@
  *
  *   uploading ──► uploaded ──► processing ──► ready
  *       │            ▲             │
- *       │            │ (retry)     │
- *       └──► failed ─┘◄────────────┘
+ *       ▼            │ (retry)     ▼
+ *    expired         └────────── failed
+ *
+ * `failed` always means "processing failed, but the original is safe in storage".
+ * `expired` means "the upload never finished", so there is no file to retry.
  */
 import type { VideoStatus } from "../../db/schema.js";
 
 export const VIDEO_TRANSITIONS: Readonly<Record<VideoStatus, readonly VideoStatus[]>> = {
-  uploading: ["uploaded", "failed"],          // upload finished / abandoned or expired
+  uploading: ["uploaded", "expired"],         // upload finished / abandoned or rejected
   uploaded: ["processing"],                   // a worker claims it
   processing: ["ready", "failed", "uploaded"], // done / gave up / worker died → requeue
   ready: [],                                  // terminal: nothing moves a ready video
   failed: ["uploaded"],                       // manual retry (original still in storage)
+  expired: [],                                // terminal: start a new upload instead
 };
 
 export function canTransition(from: VideoStatus, to: VideoStatus): boolean {

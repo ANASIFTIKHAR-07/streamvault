@@ -31,7 +31,8 @@ async function videoIn(target: VideoStatus) {
     uploaded: ["uploaded"],
     processing: ["uploaded", "processing"],
     ready: ["uploaded", "processing", "ready"],
-    failed: ["failed"],
+    failed: ["uploaded", "processing", "failed"],
+    expired: ["expired"],
   };
   const video = await newVideo();
   let current: VideoStatus = "uploading";
@@ -44,7 +45,7 @@ async function videoIn(target: VideoStatus) {
 }
 
 beforeEach(async () => {
-  await pgPool.query("TRUNCATE videos");
+  await pgPool.query("TRUNCATE videos CASCADE");
 });
 
 afterAll(async () => {
@@ -90,6 +91,17 @@ describe("transitionStatus: legal moves", () => {
 
     const retried = await transitionStatus(id, "failed", "uploaded");
     expect(retried.ok && retried.video.failureReason).toBeNull();
+  });
+});
+
+describe("transitionStatus: an unfinished upload", () => {
+  it("expires with a reason and can never be retried (there is no file)", async () => {
+    const video = await newVideo();
+    const expired = await transitionStatus(video.id, "uploading", "expired", {
+      failureReason: "upload_abandoned",
+    });
+    expect(expired.ok && expired.video.failureReason).toBe("upload_abandoned");
+    expect((await transitionStatus(video.id, "expired", "uploaded")).ok).toBe(false);
   });
 });
 

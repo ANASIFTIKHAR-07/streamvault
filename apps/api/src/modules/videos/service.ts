@@ -6,6 +6,7 @@
  */
 import { canTransition } from "./state-machine.js";
 import * as repo from "./repository.js";
+import type { DbOrTx } from "../../db/index.js";
 import type { Video, VideoStatus } from "../../db/schema.js";
 
 /**
@@ -25,9 +26,9 @@ export type CreateVideoInput = {
   sizeBytes: number;
 };
 
-export async function createVideo(input: CreateVideoInput): Promise<Video> {
+export async function createVideo(input: CreateVideoInput, executor?: DbOrTx): Promise<Video> {
   // New videos always start in "uploading" (the database default); callers can't choose.
-  return repo.insertVideo(input);
+  return repo.insertVideo(input, executor);
 }
 
 export async function getVideo(id: string): Promise<Video | undefined> {
@@ -42,14 +43,17 @@ export async function getVideo(id: string): Promise<Video | undefined> {
  *   Layer 2 (database): conditional UPDATE ... WHERE status = from.
  *                       0 rows → find out why: gone, or someone else moved it first.
  *
- * `failureReason` is stored when moving to "failed" and cleared on any other move
- * (e.g. a retry from failed → uploaded starts with a clean slate).
+ * `failureReason` is stored when moving to "failed" or "expired" and cleared on any
+ * other move (e.g. a retry from failed → uploaded starts with a clean slate).
+ *
+ * Pass `executor` (an open transaction) to make the status change succeed or fail
+ * together with other database writes.
  */
 export async function transitionStatus(
   videoId: string,
   from: VideoStatus,
   to: VideoStatus,
-  options: { failureReason?: string } = {},
+  options: { failureReason?: string; executor?: DbOrTx } = {},
 ): Promise<TransitionResult> {
   // Layer 1: the state machine
   if (!canTransition(from, to)) {
@@ -61,15 +65,16 @@ export async function transitionStatus(
   }
 
   // Layer 2: the atomic conditional update
-  const failureReason = to === "failed" ? (options.failureReason ?? "unknown") : null;
-  const updated = await repo.updateStatusIfCurrent(videoId, from, to, failureReason);
+  const endsBadly = to === "failed" || to === "expired";
+  const failureReason = endsBadly ? (options.failureReason ?? "unknown") : null;
+  const updated = await repo.updateStatusIfCurrent(videoId, from, to, failureReason, options.executor);
   if (updated) {
     return { ok: true, video: updated };
   }
 
   // 0 rows matched. Why? (This read is only for a helpful answer; the decision
   // was already made atomically above, so it can't cause a race.)
-  const current = await repo.findActiveVideoById(videoId);
+  const current = await repo.findActiveVideoById(videoId, options.executor);
   if (!current) {
     return { ok: false, reason: "not_found" };
   }

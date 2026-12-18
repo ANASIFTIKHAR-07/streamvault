@@ -1,7 +1,17 @@
 /**
- * Runs ONCE before all tests: make sure the test database exists and is migrated.
+ * Runs ONCE before all tests: make sure the test database exists and is migrated,
+ * and the test bucket exists.
  */
 import { fileURLToPath } from "node:url";
+import {
+  AbortMultipartUploadCommand,
+  CreateBucketCommand,
+  DeleteObjectCommand,
+  HeadBucketCommand,
+  ListMultipartUploadsCommand,
+  ListObjectsV2Command,
+  S3Client,
+} from "@aws-sdk/client-s3";
 import pg from "pg";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
@@ -41,5 +51,36 @@ export default async function setup(): Promise<void> {
     });
   } finally {
     await pool.end();
+  }
+
+  // 3. Create the test bucket, and empty it so old test files don't fill the disk
+  const Bucket = process.env.S3_BUCKET ?? "";
+  if (!Bucket.endsWith("-test")) {
+    throw new Error(`Refusing to run tests against bucket "${Bucket}" (must end with -test)`);
+  }
+  const s3 = new S3Client({
+    endpoint: process.env.S3_ENDPOINT,
+    region: process.env.S3_REGION,
+    forcePathStyle: true,
+    credentials: {
+      accessKeyId: process.env.S3_ACCESS_KEY ?? "",
+      secretAccessKey: process.env.S3_SECRET_KEY ?? "",
+    },
+  });
+  try {
+    await s3.send(new HeadBucketCommand({ Bucket }));
+    const objects = await s3.send(new ListObjectsV2Command({ Bucket }));
+    for (const { Key } of objects.Contents ?? []) {
+      await s3.send(new DeleteObjectCommand({ Bucket, Key }));
+    }
+    const unfinished = await s3.send(new ListMultipartUploadsCommand({ Bucket }));
+    for (const { Key, UploadId } of unfinished.Uploads ?? []) {
+      await s3.send(new AbortMultipartUploadCommand({ Bucket, Key, UploadId }));
+    }
+  } catch (err) {
+    if (!(err instanceof Error && err.name === "NotFound")) throw err;
+    await s3.send(new CreateBucketCommand({ Bucket }));
+  } finally {
+    s3.destroy();
   }
 }

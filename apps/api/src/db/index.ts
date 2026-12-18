@@ -13,3 +13,9 @@ import * as schema from "./schema.js";
 
 export const db = drizzle(pgPool, { schema });
 export type Db = typeof db;
+
+/**
+ * Either the normal `db` or an open transaction. A function that accepts this can
+ * run on its own OR as one step of a bigger all-or-nothing transaction.
+ */
+export type DbOrTx = Db | Parameters<Parameters<Db["transaction"]>[0]>[0];

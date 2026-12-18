@@ -9,7 +9,7 @@ import { canTransition } from "../../src/modules/videos/state-machine.js";
 // implementation. If someone edits VIDEO_TRANSITIONS by mistake, this fails.
 const ALLOWED = new Set([
   "uploading->uploaded",
-  "uploading->failed",
+  "uploading->expired",
   "uploaded->processing",
   "processing->ready",
   "processing->failed",
@@ -18,15 +18,15 @@ const ALLOWED = new Set([
 ]);
 
 describe("video state machine", () => {
-  // Check EVERY possible pair (5 × 5 = 25), not just a few examples.
+  // Check EVERY possible pair (6 × 6 = 36), not just a few examples.
   const pairs = VIDEO_STATUSES.flatMap((from) => VIDEO_STATUSES.map((to) => [from, to] as const));
 
   it.each(pairs)("%s → %s", (from: VideoStatus, to: VideoStatus) => {
     expect(canTransition(from, to)).toBe(ALLOWED.has(`${from}->${to}`));
   });
 
-  it("treats ready as terminal", () => {
-    expect(VIDEO_STATUSES.some((to) => canTransition("ready", to))).toBe(false);
+  it.each(["ready", "expired"] as const)("treats %s as terminal", (status) => {
+    expect(VIDEO_STATUSES.some((to) => canTransition(status, to))).toBe(false);
   });
 
   it("never allows staying in the same status", () => {

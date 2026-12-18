@@ -2,20 +2,19 @@
  * server.ts: the API's entry point (control plane).
  *
  * This file is the "composition root": it only WIRES things together
- * (logger + routes + shutdown). The actual logic lives in modules.
+ * (app + background cleanup + shutdown). The actual logic lives in modules.
  */
-import Fastify from "fastify";
 import { config } from "./config.js"; // NodeNext ESM: import with .js even though the file is .ts
-import { logger } from "./logger.js";
+import { buildApp } from "./app.js";
 import { closeClients } from "./clients.js";
-import { healthRoutes } from "./health.js";
+import { startUploadCleanup } from "./modules/uploads/cleanup-job.js";
 
-const app = Fastify({ loggerInstance: logger });
-
-await app.register(healthRoutes);
+const app = await buildApp();
+let stopCleanup: (() => Promise<void>) | undefined;
 
 // When the server closes, close database/Redis/S3 connections too.
 app.addHook("onClose", async () => {
+  await stopCleanup?.(); // it uses the connections, so stop it first
   await closeClients();
 });
 
@@ -50,6 +49,7 @@ process.once("SIGTERM", () => void shutdown("SIGTERM"));
 
 try {
   await app.listen({ port: config.api.port, host: "0.0.0.0" });
+  stopCleanup = startUploadCleanup();
 } catch (err) {
   app.log.error({ err }, "failed to start");
   process.exit(1);

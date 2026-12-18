@@ -85,14 +85,14 @@ We need a system where a creator uploads large videos (up to 8GB+), the system p
   ```
   uploading ──► uploaded ──► processing ──► ready
       │            ▲             │
-      │            │ (retry)     │
-      └──► failed ─┘◄────────────┘
+      ▼            │ (retry)     ▼
+   expired         └────────── failed
   ```
 
   | From | To | When |
   |---|---|---|
   | `uploading` | `uploaded` | Upload completed and joined |
-  | `uploading` | `failed` | Upload abandoned or expired |
+  | `uploading` | `expired` | Upload abandoned or rejected; no file exists, so this is final (changed in ADR 0002 D6) |
   | `uploaded` | `processing` | Worker claims the job |
   | `processing` | `ready` | Essential renditions done |
   | `processing` | `failed` | Permanent failure, or retries exhausted |

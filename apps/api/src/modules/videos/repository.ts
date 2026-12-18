@@ -5,18 +5,21 @@
  * videos/service.ts. No business rules here, only data access.
  */
 import { and, eq, isNull, sql } from "drizzle-orm";
-import { db } from "../../db/index.js";
+import { db, type DbOrTx } from "../../db/index.js";
 import { videos, type NewVideo, type Video, type VideoStatus } from "../../db/schema.js";
 
-export async function insertVideo(input: NewVideo): Promise<Video> {
-  const [video] = await db.insert(videos).values(input).returning();
+export async function insertVideo(input: NewVideo, executor: DbOrTx = db): Promise<Video> {
+  const [video] = await executor.insert(videos).values(input).returning();
   if (!video) throw new Error("insert returned no row"); // can't happen, but keeps types honest
   return video;
 }
 
 /** Find a video that hasn't been soft-deleted. */
-export async function findActiveVideoById(id: string): Promise<Video | undefined> {
-  const [video] = await db
+export async function findActiveVideoById(
+  id: string,
+  executor: DbOrTx = db,
+): Promise<Video | undefined> {
+  const [video] = await executor
     .select()
     .from(videos)
     .where(and(eq(videos.id, id), isNull(videos.deletedAt)));
@@ -39,8 +42,9 @@ export async function updateStatusIfCurrent(
   from: VideoStatus,
   to: VideoStatus,
   failureReason: string | null,
+  executor: DbOrTx = db,
 ): Promise<Video | undefined> {
-  const [video] = await db
+  const [video] = await executor
     .update(videos)
     .set({
       status: to,
