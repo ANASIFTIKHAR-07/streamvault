@@ -15,11 +15,13 @@ import { db } from "./index.js";
 import { closeClients } from "../clients.js";
 import { baseConfig } from "../config.js";
 import { logger } from "../logger.js";
+import { maintainPartitions } from "../modules/playback/partitions.js";
 
 const migrationsFolder = fileURLToPath(new URL("../../drizzle", import.meta.url));
 
 try {
   await migrate(db, { migrationsFolder });
+  await maintainPartitions(); // without a table for this month, no event can be saved
   logger.info({ database: baseConfig.postgres.database }, "migrations applied");
 } catch (err) {
   logger.error({ err }, "migration failed");

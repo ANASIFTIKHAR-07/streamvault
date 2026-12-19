@@ -11,6 +11,8 @@ const EnvSchema = z.object({
   // The address BROWSERS use to reach storage. Inside Docker the API talks to
   // http://storage:9000, a name that means nothing on the user's machine.
   S3_PUBLIC_ENDPOINT: z.url(),
+  // Where players fetch segments: storage now, a CDN in Module 7
+  MEDIA_BASE_URL: z.url().optional(),
   // The web page allowed to upload to storage from a browser (CORS)
   WEB_ORIGIN: z.url().default("http://localhost:5173"),
 
@@ -40,6 +42,7 @@ export const config = {
   ...baseConfig,
   api: { port: env.API_PORT },
   s3: { ...baseConfig.s3, publicEndpoint: env.S3_PUBLIC_ENDPOINT },
+  mediaBaseUrl: env.MEDIA_BASE_URL ?? `${env.S3_PUBLIC_ENDPOINT}/${baseConfig.s3.bucket}`,
   web: { origin: new URL(env.WEB_ORIGIN).origin }, // no trailing slash: CORS compares exactly
   uploads: {
     maxBytes: env.UPLOAD_MAX_BYTES,

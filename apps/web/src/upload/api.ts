@@ -74,6 +74,9 @@ async function call<T>(
 }
 
 export type VideoStatus = {
+  videoId: string;
+  title: string;
+  durationMs: number | null;
   status: string;
   failureReason: string | null;
   renditions: {
@@ -82,6 +85,11 @@ export type VideoStatus = {
     progressPercent: number;
   }[];
 };
+
+export type VideoSummary = { videoId: string; title: string; status: string };
+
+export const listVideos = async (signal: AbortSignal) =>
+  (await call<{ videos: VideoSummary[] }>("/videos", signal)).videos;
 
 export const getVideoStatus = (videoId: string, signal: AbortSignal) =>
   call<VideoStatus>(`/videos/${videoId}`, signal);

@@ -38,3 +38,12 @@ it("answers 404 for unknown and malformed ids", async () => {
     expect((await app.inject(`/videos/${id}`)).statusCode).toBe(404);
   }
 });
+
+it("lists the newest videos first, without expired ones", async () => {
+  const add = (title: string) => createVideo({ title, originalFilename: "f.mp4", contentType: "video/mp4", sizeBytes: 1 });
+  await add("first");
+  await add("second");
+  await transitionStatus((await add("gone")).id, "uploading", "expired");
+  const { videos } = (await app.inject("/videos")).json();
+  expect(videos.map((v: { title: string }) => v.title)).toEqual(["second", "first"]);
+});

@@ -1,12 +1,12 @@
 /** Processing.tsx: after the upload, show how far each quality is. */
 import { useEffect, useState } from "react";
-import { getVideoStatus, type VideoStatus } from "./api.js";
+import { getVideoStatus, PermanentError, type VideoStatus } from "./api.js";
 
 const POLL_MS = 2_000;
 
-/** Ask every 2 seconds until nothing can change any more. */
-function useVideoStatus(videoId: string): VideoStatus | undefined {
-  const [video, setVideo] = useState<VideoStatus>();
+/** Ask every 2 seconds until nothing can change any more. Undefined: no answer yet. */
+export function useVideoStatus(videoId: string): VideoStatus | "missing" | undefined {
+  const [video, setVideo] = useState<VideoStatus | "missing">();
   useEffect(() => {
     const stop = new AbortController();
     let timer: number | undefined;
@@ -16,8 +16,10 @@ function useVideoStatus(videoId: string): VideoStatus | undefined {
         setVideo(next);
         const busy = next.renditions.some((r) => r.status === "pending" || r.status === "processing");
         if (next.status === "failed" || (next.status === "ready" && !busy)) return;
-      } catch {
-        if (stop.signal.aborted) return; // otherwise a hiccup: just ask again
+      } catch (err) {
+        if (stop.signal.aborted) return;
+        if (err instanceof PermanentError) return setVideo("missing");
+        // otherwise a hiccup: just ask again
       }
       timer = window.setTimeout(() => void poll(), POLL_MS);
     };
@@ -47,14 +49,24 @@ function summary(video: VideoStatus | undefined): string {
 
 const LABEL = { pending: "Waiting", processing: "", ready: "Ready", failed: "Failed" } as const;
 
-export function Processing({ videoId }: { videoId: string }) {
+/** After an upload: look up the video by its id. */
+export function ProcessingOf({ videoId }: { videoId: string }) {
   const video = useVideoStatus(videoId);
+  return <Processing video={video === "missing" ? undefined : video} />;
+}
+
+export function Processing({ video }: { video: VideoStatus | undefined }) {
   return (
     <section className="processing" aria-label="Processing">
       <h2>Processing</h2>
       <p role={video?.status === "failed" ? "alert" : "status"} className={video?.status === "failed" ? "problem" : ""}>
         {summary(video)}
       </p>
+      {video?.status === "ready" && (
+        <p>
+          <a className="button primary" href={`/watch/${video.videoId}`}>Watch it</a>
+        </p>
+      )}
       <ul>
         {video?.renditions.map((r) => (
           <li key={r.quality}>

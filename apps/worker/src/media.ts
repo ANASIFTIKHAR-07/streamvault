@@ -6,10 +6,19 @@
  * real container formats, and only the protocols we need.
  */
 import { spawn } from "node:child_process";
-import { stat } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
+import { join } from "node:path";
+import type { processing } from "@streamvault/shared";
 
 const INPUT_FORMATS = "mov,matroska,avi,mpegts,mpeg,flv"; // mov = mp4/m4v, matroska = mkv/webm
 const MAX_SIDE = 8192;
+
+/**
+ * Short segments: the player reacts faster to a slower connection.
+ * Long segments: fewer files and requests. 6 seconds is the usual middle.
+ * Must be a multiple of the 2-second keyframe distance.
+ */
+const SEGMENT_SECONDS = 6;
 
 /** `permanent`: trying again can't help, because the file itself is the problem. */
 export class MediaError extends Error {
@@ -107,7 +116,7 @@ export async function probe(input: string, signal: AbortSignal): Promise<MediaIn
   let json = "";
   await run(
     "ffprobe",
-    ["-v", "error", "-of", "json", "-show_format", "-show_streams", ...inputRules(input), "-i", input],
+    ["-v", "error", "-of", "json", "-show_format", "-show_streams", ...inputRules(), "-i", input],
     { signal, silenceMs: 60_000, onStdout: (text) => (json += text) },
   );
   return parseProbe(JSON.parse(json) as ProbeOutput);
@@ -134,8 +143,7 @@ export function parseProbe({ format, streams = [] }: ProbeOutput): MediaInfo {
 }
 
 /** Read from storage over HTTP, so an 8 GB original never has to fit on our disk. */
-function inputRules(input: string): string[] {
-  if (!/^https?:/.test(input)) return ["-protocol_whitelist", "file"];
+function inputRules(): string[] {
   return [
     ...["-protocol_whitelist", "http,https,tcp,tls", "-format_whitelist", INPUT_FORMATS],
     ...["-rw_timeout", "30000000", "-reconnect", "1", "-reconnect_on_network_error", "1"],
@@ -147,7 +155,7 @@ function inputRules(input: string): string[] {
 
 export type TranscodeOptions = {
   input: string;
-  output: string;
+  outputDir: string;
   width: number;
   height: number;
   bitrateKbps: number;
@@ -157,14 +165,17 @@ export type TranscodeOptions = {
   onProgress: (percent: number) => void;
 };
 
-export async function transcode(o: TranscodeOptions): Promise<{ sizeBytes: number }> {
+/** Encodes AND cuts in one go: leaves index.m3u8 and seg_00000.ts, ... in outputDir. */
+export async function transcode(
+  o: TranscodeOptions,
+): Promise<{ output: processing.Output; files: string[] }> {
   const threads = ["-threads", String(o.threads)];
   await run(
     "ffmpeg",
     [
       ...["-hide_banner", "-nostdin", "-v", "error", "-nostats", "-progress", "pipe:1"],
       ...threads,
-      ...inputRules(o.input),
+      ...inputRules(),
       ...["-i", o.input],
       // First real video stream (V skips cover art), first audio stream if there is one
       ...["-map", "0:V:0", "-map", "0:a:0?"],
@@ -174,16 +185,33 @@ export async function transcode(o: TranscodeOptions): Promise<{ sizeBytes: numbe
       ...["-c:v", "libx264", "-preset", "veryfast", "-profile:v", "high", ...threads],
       // Aim for constant quality, but never above the bitrate this quality may use
       ...["-crf", "23", "-maxrate", `${o.bitrateKbps}k`, "-bufsize", `${o.bitrateKbps * 2}k`],
-      // A keyframe exactly every 2 seconds in EVERY quality. Module 4 can then cut all
-      // of them at the same points, so the player can switch without re-encoding.
+      // A keyframe exactly every 2 seconds in EVERY quality, so all of them are cut at
+      // the same moments and the player can switch between them at any segment.
       ...["-force_key_frames", "expr:gte(t,n_forced*2)", "-sc_threshold", "0"],
       ...["-c:a", "aac", "-b:a", "128k", "-ac", "2"],
-      ...["-movflags", "+faststart", "-y", o.output], // index at the front: plays at once
+      ...["-f", "hls", "-hls_time", String(SEGMENT_SECONDS), "-hls_playlist_type", "vod"],
+      ...["-hls_flags", "independent_segments"],
+      // Classic .ts segments: Module 5 encrypts them, which FFmpeg can't do with .m4s
+      ...["-hls_segment_filename", join(o.outputDir, "seg_%05d.ts")],
+      // We only read the codec names from this one; the API writes the real master playlist
+      ...["-master_pl_name", "master.m3u8", "-y", join(o.outputDir, "index.m3u8")],
     ],
     { signal: o.signal, silenceMs: 120_000, onStdout: progressReader(o) },
   );
-  await assertComplete(o);
-  return { sizeBytes: (await stat(o.output)).size };
+
+  const segments = parsePlaylist(await readFile(join(o.outputDir, "index.m3u8"), "utf8"));
+  assertComplete(o.durationMs, segments);
+  const master = await readFile(join(o.outputDir, "master.m3u8"), "utf8");
+  const codecs = /CODECS="([^"]+)"/.exec(master)?.[1];
+  if (!codecs) throw new MediaError("FFmpeg did not report the codecs", false);
+
+  const sizes = await Promise.all(
+    segments.map(async (s) => ({ ...s, bytes: (await stat(join(o.outputDir, s.name))).size })),
+  );
+  return {
+    output: { ...measureBitrate(sizes), codecs, sizeBytes: sizes.reduce((n, s) => n + s.bytes, 0) },
+    files: segments.map((s) => s.name),
+  };
 }
 
 /** FFmpeg prints "out_time_us=12340000" as it goes. Only real movement counts as alive. */
@@ -205,15 +233,40 @@ function progressReader({ durationMs, onProgress }: TranscodeOptions): RunOption
  * FFmpeg can stop early and still report success, when the connection drops or the
  * file is cut off. So compare the length of the result with the original.
  */
-async function assertComplete(o: TranscodeOptions): Promise<void> {
-  const { durationMs } = await probe(o.output, o.signal);
-  if (!o.durationMs) return;
-  const missing = o.durationMs - (durationMs ?? 0);
-  if (missing > Math.max(2_000, o.durationMs * 0.02)) {
+function assertComplete(expectedMs: number | null, segments: Segment[]): void {
+  if (!expectedMs) return;
+  const actualMs = segments.reduce((sum, s) => sum + s.seconds, 0) * 1000;
+  if (expectedMs - actualMs > Math.max(2_000, expectedMs * 0.02)) {
     const seconds = (ms: number) => Math.round(ms / 1000);
     throw new MediaError(
-      `Only ${seconds(durationMs ?? 0)} of ${seconds(o.durationMs)} seconds could be read.`,
+      `Only ${seconds(actualMs)} of ${seconds(expectedMs)} seconds could be read.`,
       false, // might be the connection; if it's the file, the attempt limit ends it
     );
   }
+}
+
+// ── Reading the playlist FFmpeg wrote ───────────────────────────────────────────
+
+export type Segment = { name: string; seconds: number };
+
+/** A playlist is text: "#EXTINF:6.0," (how long) followed by "seg_00000.ts" (which file). */
+export function parsePlaylist(text: string): Segment[] {
+  return [...text.matchAll(/#EXTINF:([\d.]+),[^\n]*\r?\n([^#\r\n]+)/g)].map((m) => ({
+    seconds: Number(m[1]),
+    name: m[2]!.trim(),
+  }));
+}
+
+/**
+ * The player compares these with the measured connection to choose a quality. The PEAK
+ * matters most: if it only knew the average, an action scene would make it stall.
+ */
+export function measureBitrate(segments: { seconds: number; bytes: number }[]) {
+  const seconds = segments.reduce((sum, s) => sum + s.seconds, 0);
+  const bytes = segments.reduce((sum, s) => sum + s.bytes, 0);
+  // The last segment can be a fraction of a second, which says nothing about the bitrate.
+  const full = segments.filter((s) => s.seconds >= SEGMENT_SECONDS / 2);
+  const bps = (s: { seconds: number; bytes: number }) => Math.ceil((s.bytes * 8) / s.seconds);
+  const averageBps = bps({ seconds, bytes });
+  return { averageBps, peakBps: Math.max(averageBps, ...full.map(bps)) };
 }

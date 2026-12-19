@@ -4,7 +4,7 @@
  */
 import { readdir, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
-import { logger, outbox, processing } from "@streamvault/shared";
+import { logger, outbox, playback, processing } from "@streamvault/shared";
 import { config } from "./config.js";
 import { publish, type Queues } from "./queues.js";
 
@@ -56,6 +56,7 @@ export const startRecovery = () =>
 export const startHousekeeping = () =>
   startLoop("housekeeping", 3_600_000, async () => {
     await outbox.deleteOld();
+    await playback.maintainPartitions();
     await deleteLeftovers();
   });
 

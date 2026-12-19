@@ -1,12 +1,26 @@
 /**
  * routes.ts: reading videos. HTTP only.
  *
+ *   GET /videos             the 50 newest
  *   GET /videos/:videoId    status, and the progress of every quality
  */
-import { getVideo, processing } from "@streamvault/shared";
+import { getVideo, listNewestVideos, processing } from "@streamvault/shared";
 import type { FastifyInstance } from "fastify";
 
 export async function videoRoutes(app: FastifyInstance): Promise<void> {
+  app.get("/videos", async () => {
+    const videos = await listNewestVideos(50);
+    return {
+      videos: videos.map(({ id, title, status, durationMs, createdAt }) => ({
+        videoId: id,
+        title,
+        status,
+        durationMs,
+        createdAt,
+      })),
+    };
+  });
+
   app.get<{ Params: { videoId: string } }>("/videos/:videoId", async (request, reply) => {
     const video = await getVideo(request.params.videoId);
     if (!video) return reply.code(404).send({ error: "not_found" });

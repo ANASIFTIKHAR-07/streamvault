@@ -17,9 +17,11 @@
 **Storage keys are derived, not stored.** A video's files always live at predictable paths built from its ID:
 ```
 videos/{videoId}/original
-videos/{videoId}/hls/{quality}/index.m3u8
-videos/{videoId}/hls/{quality}/segment_00001.ts
+videos/{videoId}/hls/{quality}/{outputId}/index.m3u8
+videos/{videoId}/hls/{quality}/{outputId}/seg_00000.ts
 ```
+`outputId` is the winning attempt's id, from `renditions.output_id` (ADR 0004 D3).
+
 We don't store these paths in a column: anything that can be calculated from the `id` would just be a second copy that might drift.
 
 ---
@@ -69,11 +71,12 @@ We don't store these paths in a column: anything that can be calculated from the
      chapters (Module 6)    ◄────────────┘
      id PK, video_id FK, start_ms, title, summary
 
- ── watching (Module 4) ─────────────────────────────────────────────────────────
+ ── watching (Module 4: DONE) ─────────────────────────────────────────────────────────
      watch_progress                          playback_events (append-only, high volume)
-     user_id  FK ┐ composite PK              id BIGSERIAL PK
-     video_id FK ┘                           video_id, user_id, session_id,
-     position_seconds, updated_at            event_type, position_seconds, occurred_at
+     viewer_id   ┐ composite PK              session_id, seq, occurred_at: composite PK
+     video_id FK ┘                           video_id, viewer_id, type,
+     position_ms, updated_at                 position_ms, value
+     (viewer_id → users in Module 5)         PARTITIONED BY month of occurred_at
 
  ── reliability (Module 3: DONE) ──────────────────────────────────────────────────────
      outbox_events
@@ -88,7 +91,7 @@ We don't store these paths in a column: anything that can be calculated from the
 | videos → upload_sessions | **1 : 1** | `upload_sessions.video_id` is both PK and FK | Each video has at most one upload in progress |
 | videos → renditions | **1 : N** | `renditions.video_id` FK + `UNIQUE(video_id, quality)` | One video, many qualities, never two 720p rows |
 | users ↔ videos (access) | **N : M** | link table `video_access` with composite PK | Many viewers can watch a video; a viewer can watch many videos |
-| users ↔ videos (progress) | **N : M with data** | `watch_progress` with composite PK + `position_seconds` | "This viewer is 12:34 into this video" |
+| users ↔ videos (progress) | **N : M with data** | `watch_progress` with composite PK + `position_ms` | "This viewer is 12:34 into this video" |
 | users → active_devices | **1 : 1** | `active_devices.user_id` is PK | The "1 active device per account" rule, enforced by the database |
 | videos → transcript_segments | **1 : N** | `transcript_segments.video_id` FK | A video's transcript is split into searchable chunks |
 
@@ -101,7 +104,7 @@ We don't store these paths in a column: anything that can be calculated from the
 ### D1. UUID primary keys
 - **Why not `1, 2, 3`?** Sequential IDs leak information: `/videos/41` invites guessing `/videos/42`, and they reveal how many videos exist. UUIDs can also be created anywhere (app, worker) without asking the database.
 - **Tradeoff:** random UUIDs (v4) are scattered, which makes the index slightly less efficient than sequential ones. At our scale that's irrelevant. (Newer time-ordered UUIDv7 fixes it; Postgres 18 can generate them natively, and we're on 17.)
-- **Exception:** `playback_events` uses `BIGSERIAL`. It's a huge internal table that never appears in URLs, so a compact, ordered number is the better fit.
+- **Exceptions:** `outbox_events` uses `BIGSERIAL`: it never appears in a URL, so a compact, ordered number fits better. `playback_events` has no id column at all; `(session_id, seq)` already identifies an event, *and* recognises one that was sent twice.
 
 ### D2. Renditions get their own table instead of a JSON column on `videos`
 Tempting shortcut: `videos.renditions = {"720p": "ready", "1080p": "failed"}`.
@@ -240,7 +243,49 @@ CREATE INDEX ... ON outbox_events (subject_id, topic);
 
 No foreign key, because `subject_id` points at different tables. It's a message, not a relationship.
 
-New on `videos`: `duration_ms`, `width`, `height` (found by the file check) and `prepare_attempts`.
+### `watch_progress` (Module 4)
+
+```sql
+CREATE TABLE watch_progress (
+  viewer_id    uuid        NOT NULL,          -- a random id per browser until Module 5
+  video_id     uuid        NOT NULL REFERENCES videos(id) ON DELETE CASCADE,
+  position_ms  integer     NOT NULL CHECK (position_ms >= 0),
+  updated_at   timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (viewer_id, video_id)
+);
+CREATE INDEX ... ON watch_progress (video_id);
+```
+
+- **Saving is an UPSERT:** `INSERT ... ON CONFLICT DO UPDATE`. One statement, so two saves at once can't create two rows.
+- **The order of the key matters.** With `viewer_id` first, the same index also answers "everything this viewer has started" (a "continue watching" row). It can't answer "everyone who watched this video", hence the second index.
+
+### `playback_events` (Module 4)
+
+```sql
+CREATE TABLE playback_events (
+  session_id   uuid        NOT NULL,   -- one opening of the player
+  seq          integer     NOT NULL,   -- 1, 2, 3 ... in that session
+  occurred_at  timestamptz NOT NULL,
+  video_id     uuid        NOT NULL,   -- no foreign keys, on purpose (D8)
+  viewer_id    uuid        NOT NULL,
+  type         text        NOT NULL,   -- start, play, pause, seek, quality, stall, watched ...
+  position_ms  integer     NOT NULL,
+  value        integer,                -- milliseconds, or the new height for 'quality'
+  PRIMARY KEY (session_id, seq, occurred_at)
+) PARTITION BY RANGE (occurred_at);
+
+CREATE TABLE playback_events_2026_12 PARTITION OF playback_events
+  FOR VALUES FROM ('2026-12-01') TO ('2027-01-01');   -- one per month, made by the worker
+CREATE INDEX ... ON playback_events (video_id, occurred_at);
+```
+
+- **You query one table, Postgres stores many.** With `WHERE occurred_at > ...` it opens only the months it needs.
+- **Deleting an old month is `DROP TABLE`:** instant, while `DELETE` would work through millions of rows.
+- **`occurred_at` is in the primary key only because Postgres demands it:** each monthly table checks uniqueness by itself.
+
+New on `renditions`: `output_id` (the valid folder), `peak_bps`, `average_bps`, `codecs`. A `CHECK` makes sure a `ready` row has all of them, because the player can't start without.
+
+New on `videos` (Module 3): `duration_ms`, `width`, `height` (found by the file check) and `prepare_attempts`.
 
 ## 5. How this schema scales
 
@@ -255,9 +300,11 @@ Scalable means: **more load is handled by adding machines, not by redesigning ta
 | **Files in storage, only facts in Postgres** | A database of terabytes |
 | **Progress written every 10s, not on every change** | Thousands of useless writes per minute |
 | **Old outbox rows deleted after 7 days** | A table that only ever grows |
+| **Events split by month** | Slow deletes, and queries reading years of history |
+| **Position and events sent together every 10s** | 1,000 viewers causing 1,000 writes per second; it's about 100 |
 | **No process keeps state in memory** | Being stuck with one API and one worker |
 
-**What would break first?** Not these tables, but the CPU for FFmpeg: add workers. Much later, `playback_events` (Module 4): one row every few seconds per viewer. That one we'll design for size from the first day.
+**What would break first?** Not these tables, but the CPU for FFmpeg: add workers. Much later, the statistics: they read the raw events, so with millions of views we'd add a table with totals per day.
 
 ## 6. Build order
 
@@ -266,7 +313,7 @@ Scalable means: **more load is handled by adding machines, not by redesigning ta
 | 1 ✅ | `videos` |
 | 2 ✅ | `upload_sessions`; `expired` status |
 | 3 ✅ | `renditions`, `outbox_events`; file facts on `videos` |
-| 4 | `watch_progress`, `playback_events` |
+| 4 ✅ | `watch_progress`, `playback_events` (by month); output facts on `renditions` |
 | 5 | `users`, `video_access`, `active_devices`, `video_keys`; `videos.owner_id` |
 | 6 | `transcript_segments`, `chapters` |
 

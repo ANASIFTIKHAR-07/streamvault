@@ -89,10 +89,25 @@ export async function lockClaimed(
   return row;
 }
 
-export async function setReady(id: string, sizeBytes: number, tx: DbOrTx): Promise<void> {
+/** What the player needs to know about a finished rendition. */
+export type Output = { sizeBytes: number; peakBps: number; averageBps: number; codecs: string };
+
+export async function setReady(
+  id: string,
+  outputId: string,
+  output: Output,
+  tx: DbOrTx,
+): Promise<void> {
   await tx
     .update(renditions)
-    .set({ ...released, status: "ready", progressPercent: 100, sizeBytes, finishedAt: sql`now()` })
+    .set({
+      ...released,
+      ...output,
+      outputId,
+      status: "ready",
+      progressPercent: 100,
+      finishedAt: sql`now()`,
+    })
     .where(eq(renditions.id, id));
 }
 

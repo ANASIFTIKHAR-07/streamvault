@@ -7,6 +7,7 @@ import { closeClients, createVideo, db, getVideo, outbox, pgPool, processing, tr
 
 const policy = { maxAttempts: 3, baseDelayMs: 1000 };
 const HD = { durationMs: 60_000, width: 1920, height: 1080 };
+const output = { sizeBytes: 10, peakBps: 2, averageBps: 1, codecs: "avc1" };
 const temporary = { permanent: false, message: "disk full" };
 
 beforeEach(async () => {
@@ -78,9 +79,9 @@ describe("claims", () => {
 describe("when is the video ready?", () => {
   it("as soon as 480p and 720p are, without waiting for 1080p", async () => {
     const id = await plannedVideo();
-    await processing.completeRendition(await claim(id, "480p"), 10);
+    await processing.completeRendition(await claim(id, "480p"), output);
     expect(await status(id)).toBe("processing");
-    await processing.completeRendition(await claim(id, "720p"), 10);
+    await processing.completeRendition(await claim(id, "720p"), output);
     expect(await status(id)).toBe("ready");
   });
 
@@ -88,15 +89,15 @@ describe("when is the video ready?", () => {
     for (let i = 0; i < 20; i++) {
       const id = await plannedVideo();
       const claims = [await claim(id, "480p"), await claim(id, "720p")];
-      await Promise.all(claims.map((c) => processing.completeRendition(c, 10)));
+      await Promise.all(claims.map((c) => processing.completeRendition(c, output)));
       expect(await status(id)).toBe("ready");
     }
   });
 
   it("a broken 1080p leaves it watchable; a broken 480p does not", async () => {
     const id = await plannedVideo();
-    await processing.completeRendition(await claim(id, "480p"), 10);
-    await processing.completeRendition(await claim(id, "720p"), 10);
+    await processing.completeRendition(await claim(id, "480p"), output);
+    await processing.completeRendition(await claim(id, "720p"), output);
     await processing.failRendition(await claim(id, "1080p"), { permanent: true, message: "x" }, policy);
     expect(await status(id)).toBe("ready");
 
@@ -131,14 +132,14 @@ describe("failures", () => {
 
   it("a person can retry: only the failed quality is made again", async () => {
     const id = await plannedVideo();
-    await processing.completeRendition(await claim(id, "720p"), 10);
+    await processing.completeRendition(await claim(id, "720p"), output);
     await processing.failRendition(await claim(id, "480p"), { permanent: true, message: "x" }, policy);
 
     expect(await processing.retryVideo(id)).toBe("restarted");
     expect(await status(id)).toBe("uploaded");
     await processing.startProcessing(id, HD);
     expect((await rendition(id, "720p")).status).toBe("ready");
-    await processing.completeRendition(await claim(id, "480p"), 10);
+    await processing.completeRendition(await claim(id, "480p"), output);
     expect(await getVideo(id)).toMatchObject({ status: "ready", failureReason: null });
     expect(await processing.retryVideo(id)).toBe("nothing_failed");
   });
@@ -154,10 +155,11 @@ describe("dead and zombie workers", () => {
     expect(next.rendition.attempts).toBe(2); // the crash counted
 
     expect(await processing.heartbeat(zombie, 90)).toBe(false);
-    expect(await processing.completeRendition(zombie, 666)).toBe(false);
+    expect(await processing.completeRendition(zombie, output)).toBe(false);
     expect(await processing.failRendition(zombie, temporary, policy)).toBe(false);
     expect(await rendition(id, "480p")).toMatchObject({ status: "processing", claimId: next.claimId });
-    expect(await processing.completeRendition(next, 10)).toBe(true);
+    expect(await processing.completeRendition(next, output)).toBe(true);
+    expect((await rendition(id, "480p")).outputId).toBe(next.claimId); // the winner's folder
   });
 
   it("leaves a slow worker alone while it keeps reporting", async () => {

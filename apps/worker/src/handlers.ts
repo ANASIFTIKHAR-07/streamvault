@@ -7,10 +7,10 @@
  */
 import { mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { logger, processing, renditionKey } from "@streamvault/shared";
+import { hlsFolder, hlsOutputFolder, logger, processing } from "@streamvault/shared";
 import { config } from "./config.js";
 import { MediaError, probe, transcode } from "./media.js";
-import { originalUrl, uploadMp4 } from "./storage.js";
+import { deleteFolder, originalUrl, uploadHls } from "./storage.js";
 
 /** Why work on a job was stopped from outside. */
 export class ShutdownError extends Error {}
@@ -63,14 +63,14 @@ export async function handleTranscode(renditionId: string, shutdown: AbortSignal
   };
   const timer = setInterval(() => void beat(), config.heartbeatMs);
 
-  // The claim id makes the folder unique, even when two workers share one machine.
+  // The claim id gives every attempt its own folder, on this disk and in storage.
   const dir = join(config.tempDir, claimId);
+  const folder = hlsOutputFolder(video.id, quality, claimId);
   try {
     await mkdir(dir, { recursive: true });
-    const output = join(dir, `${quality}.mp4`);
-    const { sizeBytes } = await transcode({
+    const { output, files } = await transcode({
       input: await originalUrl(video.id),
-      output,
+      outputDir: dir,
       width: rendition.width,
       height: rendition.height,
       bitrateKbps: rendition.bitrateKbps,
@@ -80,11 +80,11 @@ export async function handleTranscode(renditionId: string, shutdown: AbortSignal
       onProgress: (percent) => (progress = percent),
     });
     await beat(); // still ours? Ask before touching storage
-    await uploadMp4(output, renditionKey(video.id, quality), signal);
+    await uploadHls(dir, files, folder, signal);
 
-    const saved = await processing.completeRendition(claim, sizeBytes);
+    const saved = await processing.completeRendition(claim, output);
     const seconds = Math.round((Date.now() - started) / 100) / 10;
-    if (saved) log.info({ seconds, sizeBytes }, "transcode finished");
+    if (saved) log.info({ seconds, segments: files.length, ...output }, "transcode finished");
     else log.warn("finished, but another worker has taken over: result ignored");
   } catch (err) {
     if (lost.signal.aborted) {
@@ -99,8 +99,27 @@ export async function handleTranscode(renditionId: string, shutdown: AbortSignal
     }
   } finally {
     clearInterval(timer);
-    await rm(dir, { recursive: true, force: true }).catch((err: unknown) =>
-      log.warn({ err }, "could not delete temporary files"),
-    );
+    const tidy = [
+      rm(dir, { recursive: true, force: true }),
+      deleteUnused(claim, folder, hlsFolder(video.id, quality)),
+    ];
+    for (const result of await Promise.allSettled(tidy)) {
+      if (result.status === "rejected") log.warn({ err: result.reason }, "could not tidy up");
+    }
   }
+}
+
+/**
+ * Postgres says which folder counts. If it's ours, remove what earlier attempts left
+ * behind; if not, remove ours. We ASK instead of remembering: when the connection drops
+ * during "save", we can't know whether it was saved, and deleting would be fatal.
+ */
+async function deleteUnused(
+  { rendition, claimId }: processing.Claim,
+  ours: string,
+  all: string,
+): Promise<void> {
+  const current = await processing.currentOutput(rendition.id);
+  if (current === claimId) await deleteFolder(all, ours);
+  else await deleteFolder(ours);
 }

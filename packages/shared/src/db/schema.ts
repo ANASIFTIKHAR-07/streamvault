@@ -15,6 +15,7 @@ import {
   integer,
   pgEnum,
   pgTable,
+  primaryKey,
   text,
   timestamp,
   unique,
@@ -145,6 +146,12 @@ export const renditions = pgTable(
     heartbeatAt: timestamptz("heartbeat_at"),
     progressPercent: integer("progress_percent").notNull().default(0),
     sizeBytes: bigint("size_bytes", { mode: "number" }),
+    // Filled in when ready: which folder holds the segments (the winning claim's id),
+    // and what the player must know to choose between qualities
+    outputId: uuid("output_id"),
+    peakBps: integer("peak_bps"),
+    averageBps: integer("average_bps"),
+    codecs: text("codecs"),
     error: text("error"),
 
     createdAt: timestamptz("created_at").notNull().defaultNow(),
@@ -159,6 +166,10 @@ export const renditions = pgTable(
       "renditions_claimed_while_processing",
       sql`(${table.status} = 'processing') = (${table.claimId} IS NOT NULL AND ${table.heartbeatAt} IS NOT NULL)`,
     ),
+    check(
+      "renditions_ready_has_output",
+      sql`${table.status} <> 'ready' OR (${table.outputId} IS NOT NULL AND ${table.peakBps} > 0 AND ${table.averageBps} > 0 AND ${table.codecs} IS NOT NULL)`,
+    ),
     check("renditions_progress_range", sql`${table.progressPercent} BETWEEN 0 AND 100`),
     // "Whose heartbeat stopped?" and "what is still waiting?". Finished rows, which
     // will be 99.9% of this table one day, are in neither index.
@@ -168,6 +179,75 @@ export const renditions = pgTable(
     index("renditions_pending_idx")
       .on(table.createdAt)
       .where(sql`${table.status} = 'pending'`),
+  ],
+);
+
+/**
+ * Where is this viewer NOW? (Module 4) One row per viewer and video, overwritten.
+ * Many viewers watch many videos: an N : M relationship that carries data.
+ */
+export const watchProgress = pgTable(
+  "watch_progress",
+  {
+    // A random id kept by the browser. Becomes a foreign key to users in Module 5.
+    viewerId: uuid("viewer_id").notNull(),
+    videoId: uuid("video_id")
+      .notNull()
+      .references(() => videos.id, { onDelete: "cascade" }),
+    positionMs: integer("position_ms").notNull(),
+    updatedAt: timestamptz("updated_at").notNull().defaultNow(),
+  },
+  (table) => [
+    // viewer first: "everything this viewer has started" uses the same index
+    primaryKey({ columns: [table.viewerId, table.videoId] }),
+    // Foreign keys aren't indexed automatically; deleting a video needs this one
+    index("watch_progress_video_idx").on(table.videoId),
+    check("watch_progress_position", sql`${table.positionMs} >= 0`),
+  ],
+);
+
+export const PLAYBACK_EVENT_TYPES = [
+  "start", // first frame can be shown. value = milliseconds it took
+  "play",
+  "pause",
+  "seek", // position = where the viewer jumped to
+  "quality", // value = the new height, e.g. 720
+  "stall", // playback stopped to wait for data. value = milliseconds
+  "watched", // value = milliseconds really watched since the last one
+  "ended",
+  "error",
+] as const;
+export type PlaybackEventType = (typeof PLAYBACK_EVENT_TYPES)[number];
+
+/**
+ * What happened, in order? (Module 4) Append-only, and by far our biggest table.
+ *
+ * PARTITIONED BY MONTH: to Postgres this is one table per month behind one name.
+ *   - Deleting an old month is DROP TABLE: instant, whatever its size.
+ *   - A question about this week only opens this month's table.
+ * Drizzle can't write "PARTITION BY", so migration 0003 was completed by hand, and
+ * modules/playback/partitions.ts creates the monthly tables.
+ *
+ * No foreign keys on purpose (data-model.md D8): checking them on every insert costs
+ * time, and history may outlive the video.
+ */
+export const playbackEvents = pgTable(
+  "playback_events",
+  {
+    sessionId: uuid("session_id").notNull(), // one opening of the player
+    seq: integer("seq").notNull(), // 1, 2, 3 ... within the session
+    occurredAt: timestamptz("occurred_at").notNull(),
+    videoId: uuid("video_id").notNull(),
+    viewerId: uuid("viewer_id").notNull(),
+    type: text("type").$type<PlaybackEventType>().notNull(),
+    positionMs: integer("position_ms").notNull(),
+    value: integer("value"),
+  },
+  (table) => [
+    // Sending a batch twice can't count it twice. (On a partitioned table, a unique
+    // key must include the partition column.)
+    primaryKey({ columns: [table.sessionId, table.seq, table.occurredAt] }),
+    index("playback_events_video_idx").on(table.videoId, table.occurredAt),
   ],
 );
 

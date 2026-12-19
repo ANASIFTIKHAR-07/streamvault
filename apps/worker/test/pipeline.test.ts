@@ -7,23 +7,22 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DeleteObjectCommand, GetObjectCommand, ListObjectsV2Command, PutObjectCommand } from "@aws-sdk/client-s3";
 import {
-  closeClients, createVideo, db, getVideo, originalKey, outbox, pgPool, processing, renditionKey, s3, transitionStatus,
+  closeClients, createVideo, db, getVideo, originalKey, outbox, pgPool, processing, hlsOutputFolder, s3, transitionStatus,
 } from "@streamvault/shared";
 import { Worker } from "bullmq";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { config } from "../src/config.js";
 import { handlePrepare, handleTranscode, ShutdownError } from "../src/handlers.js";
-import { probe } from "../src/media.js";
 import { createQueues, publish } from "../src/queues.js";
 
 const Bucket = config.s3.bucket;
 const dir = mkdtempSync(join(tmpdir(), "svi-test-"));
 const running = new AbortController().signal;
 const ffmpeg = (...args: string[]) => execFileSync("ffmpeg", ["-v", "error", "-y", ...args]);
-let good: Buffer; // 5 seconds, 1280x720, with sound
+let good: Buffer; // 8 seconds, 1280x720, with sound
 
 beforeAll(() => {
-  ffmpeg("-f", "lavfi", "-i", "testsrc2=s=1280x720:r=25:d=5", "-f", "lavfi", "-i", "sine=d=5",
+  ffmpeg("-f", "lavfi", "-i", "testsrc2=s=1280x720:r=25:d=8", "-f", "lavfi", "-i", "sine=d=8",
     "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-metadata", "location=+31.5204+074.3587/", join(dir, "good.mp4"));
   good = readFileSync(join(dir, "good.mp4"));
 });
@@ -42,15 +41,24 @@ async function stored(body: Buffer): Promise<string> {
   return video.id;
 }
 const byQuality = async (id: string, q: string) => (await processing.listRenditions(id)).find((r) => r.quality === q)!;
-async function download(key: string): Promise<string> {
-  const res = await s3.send(new GetObjectCommand({ Bucket, Key: key }));
-  const path = join(dir, "out.mp4");
-  writeFileSync(path, await res.Body!.transformToByteArray());
-  return path;
+const keysOf = async (Prefix: string) =>
+  ((await s3.send(new ListObjectsV2Command({ Bucket, Prefix }))).Contents ?? []).map((o) => o.Key!);
+
+/** Fetch a whole quality from storage, exactly as a player would find it. */
+async function download(folder: string): Promise<string> {
+  const target = mkdtempSync(join(dir, "hls-"));
+  for (const Key of await keysOf(folder)) {
+    const res = await s3.send(new GetObjectCommand({ Bucket, Key }));
+    expect(res.CacheControl).toContain("immutable");
+    writeFileSync(join(target, Key.slice(folder.length)), await res.Body!.transformToByteArray());
+  }
+  return join(target, "index.m3u8");
 }
+const ffprobe = (...args: string[]) =>
+  execFileSync("ffprobe", ["-v", "error", "-of", "csv=p=0", ...args], { encoding: "utf8" }).trim();
 
 describe("a normal video", () => {
-  it("becomes ready, and every quality has the right size, length and keyframes", async () => {
+  it("becomes ready, and every quality has the right size, length and cutting points", async () => {
     const id = await stored(good);
     await handlePrepare(id, running);
     const rows = await processing.listRenditions(id);
@@ -60,14 +68,15 @@ describe("a normal video", () => {
 
     for (const r of await processing.listRenditions(id)) {
       expect(r).toMatchObject({ status: "ready", progressPercent: 100, attempts: 1 });
-      const path = await download(renditionKey(id, r.quality));
-      const info = await probe(path, running);
-      expect(info).toMatchObject({ width: r.width, height: r.height });
-      expect(Math.abs(info.durationMs! - 5000)).toBeLessThan(200);
-      const keyframes = execFileSync("ffprobe", ["-v", "error", "-select_streams", "v", "-skip_frame", "nokey",
-        "-show_entries", "frame=pts_time", "-of", "csv=p=0", path], { encoding: "utf8" });
-      expect(keyframes.trim().split(/\s+/).map(parseFloat)).toEqual([0, 2, 4]);
-      const tags = execFileSync("ffprobe", ["-v", "error", "-show_entries", "format_tags", path], { encoding: "utf8" });
+      const playlist = await download(hlsOutputFolder(id, r.quality, r.outputId!));
+      expect(ffprobe("-select_streams", "v", "-show_entries", "stream=width,height", playlist).split(/\s+/)[0]).toBe(`${r.width},${r.height}`);
+      const text = readFileSync(playlist, "utf8");
+      expect(text).toContain("#EXT-X-ENDLIST");
+      // Cut at exactly the same moments in every quality, or switching would jump.
+      expect([...text.matchAll(/#EXTINF:([\d.]+)/g)].map((m) => Number(m[1]))).toEqual([6, 2]);
+      expect(r.codecs).toMatch(/^avc1\.\w+,mp4a\.40\.2$/);
+      expect(r.peakBps).toBeGreaterThanOrEqual(r.averageBps!);
+      const tags = ffprobe("-show_entries", "format_tags", playlist);
       expect(tags).not.toContain("31.52"); // the GPS position is gone
     }
     expect(existsSync(config.tempDir) ? readdirSync(config.tempDir) : []).toEqual([]);
@@ -79,8 +88,8 @@ describe("a normal video", () => {
     const r = await byQuality(id, "240p");
     await Promise.all([handleTranscode(r.id, running), handleTranscode(r.id, running)]);
     expect(await byQuality(id, "240p")).toMatchObject({ status: "ready", attempts: 1 });
-    const files = await s3.send(new ListObjectsV2Command({ Bucket, Prefix: `videos/${id}/renditions/` }));
-    expect(files.KeyCount).toBe(1);
+    const { outputId } = await byQuality(id, "240p");
+    for (const key of await keysOf(`videos/${id}/hls/`)) expect(key).toContain(outputId);
   });
 });
 
@@ -122,6 +131,37 @@ describe("bad input", () => {
     expect((await getVideo(id))?.status).toBe("uploaded");
     const { rows } = await pgPool.query("SELECT topic, available_at > now() AS delayed FROM outbox_events");
     expect(rows).toEqual([{ topic: "prepare", delayed: true }]);
+  });
+});
+
+describe("leftovers in storage", () => {
+  it("a finished job removes the folders of earlier attempts, and only those", async () => {
+    const id = await stored(good);
+    await handlePrepare(id, running);
+    const leftover = hlsOutputFolder(id, "240p", crypto.randomUUID()) + "seg_00000.ts"; // from a crash
+    const other = hlsOutputFolder(id, "480p", crypto.randomUUID()) + "seg_00000.ts"; // another quality
+    for (const Key of [leftover, other]) await s3.send(new PutObjectCommand({ Bucket, Key, Body: "x" }));
+    await handleTranscode((await byQuality(id, "240p")).id, running);
+    const keys = await keysOf(`videos/${id}/hls/`);
+    expect(keys).not.toContain(leftover);
+    expect(keys).toContain(other);
+    expect(keys.filter((k) => k.includes("/240p/"))).toHaveLength(3); // 2 segments + playlist
+  });
+
+  it("a worker that lost its job removes its own files, never the winner's", async () => {
+    const id = await stored(good);
+    await handlePrepare(id, running);
+    const r = await byQuality(id, "240p");
+    const zombie = handleTranscode(r.id, running);
+    await expect.poll(async () => (await byQuality(id, "240p")).status).toBe("processing");
+    await pgPool.query("UPDATE renditions SET heartbeat_at = now() - interval '2 minutes' WHERE id = $1", [r.id]);
+    await processing.recoverSilent(60, config.retry);
+    await Promise.all([zombie, handleTranscode(r.id, running)]);
+    const { status, outputId } = await byQuality(id, "240p");
+    expect(status).toBe("ready");
+    const keys = await keysOf(`videos/${id}/hls/240p/`);
+    expect(keys).toHaveLength(3);
+    for (const key of keys) expect(key).toContain(outputId);
   });
 });
 

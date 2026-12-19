@@ -35,7 +35,7 @@
 | **BullMQ** | Job queue: spreads the work over the workers | (none) |
 | **RustFS + AWS S3 SDK** | Store video files; the same code works with AWS S3 later | Multer + local disk |
 | **FFmpeg** | Transcode video into 240p/480p/720p/1080p, package HLS | (none) |
-| **React + hls.js** *(Module 4)* | Creator dashboard + video player with adaptive quality | React |
+| **React + hls.js** | Creator dashboard + video player with adaptive quality | React |
 | **pgvector** *(Module 6)* | Store AI embeddings in Postgres for "search inside video" | (none) |
 | **pino** | Structured JSON logs | console.log / morgan |
 | **Vitest** | Tests | Jest |
@@ -61,13 +61,13 @@ streamvault/                      (local folder: D:\secure-video-infra)
 │   │       ├── app.ts            builds the Fastify app (tests use it without a port)
 │   │       ├── config.ts         the API's own settings
 │   │       ├── health.ts         /health/live and /health/ready
-│   │       ├── scripts/          one-off commands (setup-storage.ts)
+│   │       ├── scripts/          one-off commands (setup-storage.ts, prepare-bucket.ts)
 │   │       └── modules/          one folder per feature area
 │   │           ├── videos/       routes.ts (its rules are in packages/shared)
 │   │           ├── uploads/      routes, service, repository + storage.ts (S3 calls),
 │   │           │                 parts.ts (part arithmetic), cleanup-job.ts (timer)
 │   │           ├── auth/         Module 5: users, login
-│   │           └── playback/     Module 5: signed playback
+│   │           └── playback/     master playlist, progress, events, statistics
 │   │
 │   ├── worker/                   ── PROCESSING PLANE ──
 │   │   └── src/
@@ -78,6 +78,10 @@ streamvault/                      (local folder: D:\secure-video-infra)
 │   │       ├── queues.ts         the BullMQ queues
 │   │       └── jobs-cli.ts       look at failed jobs, retry them
 │   └── web/                      ── REACT FRONT END ── (Vite)
+│       ├── src/watch/            the player page
+│       │   ├── WatchPage.tsx     what you see
+│       │   ├── usePlayer.ts      connects hls.js, <video> and the reporter
+│       │   └── reporter.ts       position + events, every 10 seconds (no React)
 │       └── src/upload/
 │           ├── UploadPage.tsx    what you see: display and clicks only
 │           ├── useUploader.ts    connects the engine to React
@@ -92,7 +96,7 @@ streamvault/                      (local folder: D:\secure-video-infra)
 │           ├── index.ts          what other packages may use (nothing else)
 │           ├── config.ts, logger.ts, clients.ts
 │           ├── db/               schema.ts (tables), index.ts (Drizzle), migrate.ts
-│           └── modules/          videos/, processing/, outbox.ts
+│           └── modules/          videos/, processing/, playback/, outbox.ts
 ├── docs/
 │   ├── decisions/                why we chose things (ADRs)
 │   ├── architecture/             diagrams + this guide

@@ -1,16 +1,18 @@
 /** storage.ts: the S3 calls the worker makes. */
-import { createReadStream } from "node:fs";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import {
-  AbortMultipartUploadCommand,
+  DeleteObjectsCommand,
   GetObjectCommand,
-  ListMultipartUploadsCommand,
+  ListObjectsV2Command,
+  PutObjectCommand,
 } from "@aws-sdk/client-s3";
-import { Upload } from "@aws-sdk/lib-storage";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { originalKey, s3 } from "@streamvault/shared";
 import { config } from "./config.js";
 
 const Bucket = config.s3.bucket;
+const PARALLEL_UPLOADS = 8;
 
 /** FFmpeg can't sign requests itself, so it gets a URL that works for one day. */
 export function originalUrl(videoId: string): Promise<string> {
@@ -20,34 +22,53 @@ export function originalUrl(videoId: string): Promise<string> {
 }
 
 /**
- * The file appears in storage complete or not at all, and always at the same key. So
- * doing this twice replaces the file with an equal one; it never creates a second.
+ * Upload one finished quality into its own folder. The playlist goes LAST: whoever can
+ * see it can be sure that every segment it mentions is there.
  */
-export async function uploadMp4(path: string, Key: string, signal: AbortSignal): Promise<void> {
-  signal.throwIfAborted();
-  await abortUnfinished(Key);
-  const upload = new Upload({
-    client: s3,
-    params: { Bucket, Key, Body: createReadStream(path), ContentType: "video/mp4" },
-    partSize: 10 * 1024 ** 2,
-    queueSize: 2,
-  });
-  const stop = () => void upload.abort();
-  signal.addEventListener("abort", stop);
-  try {
-    await upload.done();
-  } catch (err) {
+export async function uploadHls(
+  dir: string,
+  segments: string[],
+  folder: string,
+  signal: AbortSignal,
+): Promise<void> {
+  const put = async (name: string, ContentType: string) => {
     signal.throwIfAborted();
-    throw err;
-  } finally {
-    signal.removeEventListener("abort", stop);
-  }
+    await s3.send(
+      new PutObjectCommand({
+        Bucket,
+        Key: folder + name,
+        Body: await readFile(join(dir, name)), // a few MB at most
+        ContentType,
+        // A new attempt gets a new folder, so this file can never change.
+        CacheControl: "public, max-age=31536000, immutable",
+      }),
+      { abortSignal: signal },
+    );
+  };
+  const queue = [...segments];
+  const lane = async () => {
+    for (let name = queue.shift(); name; name = queue.shift()) await put(name, "video/mp2t");
+  };
+  await Promise.all(Array.from({ length: PARALLEL_UPLOADS }, lane));
+  await put("index.m3u8", "application/vnd.apple.mpegurl");
 }
 
-/** Parts left behind by a worker that crashed while uploading still cost money. */
-async function abortUnfinished(Key: string): Promise<void> {
-  const { Uploads } = await s3.send(new ListMultipartUploadsCommand({ Bucket, Prefix: Key }));
-  for (const { Key: key, UploadId } of Uploads ?? []) {
-    if (key === Key) await s3.send(new AbortMultipartUploadCommand({ Bucket, Key, UploadId }));
-  }
+/** Delete everything below `folder`, except what is below `keep`. */
+export async function deleteFolder(folder: string, keep?: string): Promise<void> {
+  let ContinuationToken: string | undefined;
+  do {
+    const page = await s3.send(
+      new ListObjectsV2Command({ Bucket, Prefix: folder, ContinuationToken }),
+    );
+    const Objects = (page.Contents ?? [])
+      .filter(({ Key }) => !keep || !Key!.startsWith(keep))
+      .map(({ Key }) => ({ Key }));
+    if (Objects.length > 0) {
+      const { Errors = [] } = await s3.send(
+        new DeleteObjectsCommand({ Bucket, Delete: { Objects, Quiet: true } }),
+      );
+      if (Errors.length > 0) throw new Error(`could not delete ${Errors.length} files`);
+    }
+    ContinuationToken = page.NextContinuationToken;
+  } while (ContinuationToken);
 }

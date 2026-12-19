@@ -36,6 +36,8 @@ export async function getVideo(id: string): Promise<Video | undefined> {
   return repo.findActiveVideoById(id);
 }
 
+export const listNewestVideos = (limit: number) => repo.findNewestVideos(limit);
+
 /**
  * Move a video from `from` to `to`, safely under concurrency.
  *

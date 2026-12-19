@@ -3,7 +3,8 @@
  * Only display and clicks; the upload itself lives in uploader.ts.
  */
 import { memo, useState, type DragEvent, type FormEvent } from "react";
-import { Processing } from "./Processing.js";
+import { ProcessingOf } from "./Processing.js";
+import { VideoList } from "./VideoList.js";
 import { errorText, formatBytes, formatDuration, videoType } from "./format.js";
 import { findSaved, forgetUpload, listSaved, type SavedUpload } from "./saved.js";
 import { useUploader, type UploadView } from "./useUploader.js";
@@ -61,6 +62,7 @@ export function UploadPage() {
           <DropZone onFile={choose} />
           {problem && <p className="problem" role="alert">{problem}</p>}
           {saved.length > 0 && <Unfinished uploads={saved} onFile={choose} onDiscard={discard} />}
+          <VideoList />
         </>
       )}
 
@@ -82,7 +84,7 @@ export function UploadPage() {
         <section aria-label="Upload progress">
           <FileLine file={file} />
           <Progress view={view} totalBytes={file.size} />
-          {view.state === "done" && view.videoId && <Processing videoId={view.videoId} />}
+          {view.state === "done" && view.videoId && <ProcessingOf videoId={view.videoId} />}
           <div className="actions">
             {view.state === "uploading" && <button onClick={pause}>Pause</button>}
             {view.state === "paused" && <button className="primary" onClick={resume}>Resume</button>}

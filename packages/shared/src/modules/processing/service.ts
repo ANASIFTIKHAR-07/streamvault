@@ -31,6 +31,8 @@ import * as repo from "./repository.js";
 export { planRenditions } from "./ladder.js";
 export const listRenditions = (videoId: string) => repo.listByVideo(videoId);
 
+export type { Output } from "./repository.js";
+
 export type RetryPolicy = { maxAttempts: number; baseDelayMs: number };
 export type Failure = { permanent: boolean; message: string };
 
@@ -102,10 +104,15 @@ export async function heartbeat(claim: Claim, progressPercent: number): Promise<
   return repo.heartbeat(claim.rendition.id, claim.claimId, progressPercent);
 }
 
+/** The folder that holds the valid segments, if there is one. */
+export async function currentOutput(renditionId: string): Promise<string | null> {
+  return (await repo.find(renditionId))?.outputId ?? null;
+}
+
 /** False if the claim was lost: the result is ignored. */
-export async function completeRendition(claim: Claim, sizeBytes: number): Promise<boolean> {
+export async function completeRendition(claim: Claim, output: repo.Output): Promise<boolean> {
   return endClaim(claim.rendition, claim.claimId, async (row, tx) => {
-    await repo.setReady(row.id, sizeBytes, tx);
+    await repo.setReady(row.id, claim.claimId, output, tx);
   });
 }
 

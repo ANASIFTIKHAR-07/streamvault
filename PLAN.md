@@ -108,9 +108,9 @@ Legend: 📄 = criterion from the artifact · ➕ = extra gate added for learnin
 ### Module 4: Streaming delivery (Week 6)
 **Concepts:** HLS segments and manifests, bitrate ladders, adaptive switching, CDN caching and cache keys
 
-- [ ] 📄 HLS playback with visible quality switching when the network is throttled
-- [ ] 📄 **Playback analytics and watch progress**: reopening a video resumes where the viewer left off
-- [ ] ➕ Local startup time measured as a baseline
+- [x] 📄 HLS playback with visible quality switching when the network is throttled. *Evidence 2026-12-19: one viewing in the browser at 6 → 1 → 8 Mbit/s went 720p → 480p → 240p → 480p → 720p without a stall. Also: a full connection cut, message shown, recovered by itself.*
+- [ ] 📄 **Playback analytics and watch progress**: reopening a video resumes where the viewer left off. *Evidence: paused at 22.6s, reopened at 22.6s; left the page while playing at 46.5s, saved 46.7s; after watching to the end it starts at 0. Viewers, watch time, stalls and startup are shown under the player.*
+- [x] ➕ Local startup time measured as a baseline. *Evidence: `docs/benchmarks/0002-startup-time.md`. First frame after 134 ms (p50) and 167 ms (p95) locally; 428 ms at 20 Mbit/s.*
 
 ### Module 5: Security (Weeks 7–8)
 **Concepts:** authentication vs authorization, signed URLs and expiring tokens, HLS AES encryption and key server, watermarking, rate limiting, threat modeling
@@ -184,6 +184,7 @@ Changing this plan itself (adding or removing a gate, changing the stack) needs 
 | 1 | 2026-12-17 → 2026-12-18 | Architecture foundations | **4 / 4** ✅ | Setup hurdles: Docker via WSL on D:, MinIO → RustFS, port clashes (5432, 6379). Self-check questions in ADR 0001 still to answer. |
 | 2 | 2026-12-18 → 2026-12-19 | Large uploads | **4 / 4** ✅ | Upload API and upload page done, 95 tests pass. In the browser, 1.5 GB survived storage being stopped and then frozen for 38s; 8 GB survived a full network cut. |
 | 3 | 2026-12-19 | Async processing | **5 / 5** ✅ | Outbox, one job per quality, heartbeats with claim ids, dead-letter queue. A dead worker's job restarts after about 2 minutes. |
+| 4 | 2026-12-19 | Streaming delivery | **3 / 3** ✅ | HLS segments, adaptive player, resume, playback events split by month. Segments are readable by anyone with the address until Module 5. |
 
 ## 11. Change log
 
@@ -198,4 +199,5 @@ Changing this plan itself (adding or removing a gate, changing the stack) needs 
 | 2026-12-18 | New terminal status `expired`; `uploading → failed` removed | An abandoned upload has no file, so it must not reach the retry path `failed → uploaded` (ADR 0002 D6). |
 | 2026-12-19 | Shared code moved to `packages/shared` | API and worker need the same schema, state machine and rules. |
 | 2026-12-19 | Transition `processing → uploaded` removed, `uploaded → failed` added | Dead workers are handled per rendition; unusable files fail at the check (ADR 0003). |
+| 2026-12-19 | HLS segments replace the MP4 renditions | Keeping both would double the storage. Renditions made earlier are processed again by the migration (ADR 0004). |
 | 2026-12-18 | Claude writes the code; you own the design decisions | Your choice: focus on system design and data modeling. |

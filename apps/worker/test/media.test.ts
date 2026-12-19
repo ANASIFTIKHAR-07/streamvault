@@ -1,6 +1,6 @@
 /** UNIT tests: sorting FFmpeg's errors and reading ffprobe's answer. */
 import { describe, expect, it } from "vitest";
-import { classify, parseProbe } from "../src/media.js";
+import { classify, measureBitrate, parsePlaylist, parseProbe } from "../src/media.js";
 
 describe("classify", () => {
   it.each([
@@ -42,5 +42,19 @@ describe("parseProbe", () => {
   it("refuses music with cover art", () => {
     const streams = [{ codec_type: "audio" }, { ...video, disposition: { attached_pic: 1 } }];
     expect(() => parseProbe({ format, streams })).toThrow("contains no video");
+  });
+});
+
+describe("playlists", () => {
+  it("reads the segments", () => {
+    const text = "#EXTM3U\r\n#EXT-X-TARGETDURATION:6\r\n#EXTINF:6.000000,\r\nseg_00000.ts\r\n#EXTINF:1.5,\r\nseg_00001.ts\r\n#EXT-X-ENDLIST\r\n";
+    expect(parsePlaylist(text)).toEqual([{ name: "seg_00000.ts", seconds: 6 }, { name: "seg_00001.ts", seconds: 1.5 }]);
+  });
+  it("finds the peak, ignoring a tiny last segment", () => {
+    const segments = [{ seconds: 6, bytes: 600 }, { seconds: 6, bytes: 1200 }, { seconds: 0.1, bytes: 100 }];
+    expect(measureBitrate(segments)).toEqual({ averageBps: 1257, peakBps: 1600 });
+  });
+  it("works for a video shorter than one segment", () => {
+    expect(measureBitrate([{ seconds: 2, bytes: 250 }])).toEqual({ averageBps: 1000, peakBps: 1000 });
   });
 });
