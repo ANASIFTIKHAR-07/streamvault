@@ -2,9 +2,13 @@
  * app.ts: builds the Fastify app (logger + routes) without starting it.
  * server.ts listens on a port; tests call the same app directly, with no port.
  */
+import cookie from "@fastify/cookie";
 import Fastify, { type FastifyError } from "fastify";
 import { healthRoutes } from "./health.js";
 import { logger } from "@streamvault/shared";
+import { accessRoutes } from "./modules/access/routes.js";
+import { refuseOtherSites, requireLogin } from "./modules/auth/guard.js";
+import { authRoutes } from "./modules/auth/routes.js";
 import { videoRoutes } from "./modules/videos/routes.js";
 import { playbackRoutes } from "./modules/playback/routes.js";
 import { uploadRoutes } from "./modules/uploads/routes.js";
@@ -20,9 +24,19 @@ export async function buildApp() {
     return reply.code(500).send({ error: "internal_error" });
   });
 
+  await app.register(cookie);
+  app.addHook("onRequest", refuseOtherSites);
+
   await app.register(healthRoutes);
-  await app.register(uploadRoutes);
-  await app.register(videoRoutes);
-  await app.register(playbackRoutes);
+  await app.register(authRoutes);
+  // Everything registered in here needs a login. A new route is protected by default;
+  // forgetting a check can't open it to the world.
+  await app.register(async (members) => {
+    members.addHook("preHandler", requireLogin);
+    await members.register(uploadRoutes);
+    await members.register(videoRoutes);
+    await members.register(accessRoutes);
+    await members.register(playbackRoutes);
+  });
   return app;
 }

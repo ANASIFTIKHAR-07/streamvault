@@ -191,7 +191,7 @@ export async function transcode(
       ...["-c:a", "aac", "-b:a", "128k", "-ac", "2"],
       ...["-f", "hls", "-hls_time", String(SEGMENT_SECONDS), "-hls_playlist_type", "vod"],
       ...["-hls_flags", "independent_segments"],
-      // Classic .ts segments: Module 5 encrypts them, which FFmpeg can't do with .m4s
+      // Classic .ts segments: encrypting a whole file works for these in every player
       ...["-hls_segment_filename", join(o.outputDir, "seg_%05d.ts")],
       // We only read the codec names from this one; the API writes the real master playlist
       ...["-master_pl_name", "master.m3u8", "-y", join(o.outputDir, "index.m3u8")],

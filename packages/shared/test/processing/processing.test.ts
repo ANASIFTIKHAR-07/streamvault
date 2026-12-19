@@ -3,6 +3,7 @@
  * prove the bookkeeping is right however many workers fight over the same rows.
  */
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { testUser } from "../setup/owner.js";
 import { closeClients, createVideo, db, getVideo, outbox, pgPool, processing, transitionStatus } from "../../src/index.js";
 
 const policy = { maxAttempts: 3, baseDelayMs: 1000 };
@@ -16,7 +17,7 @@ beforeEach(async () => {
 afterAll(closeClients);
 
 async function uploadedVideo() {
-  const video = await createVideo({ title: "t", originalFilename: "f.mp4", contentType: "video/mp4", sizeBytes: 1 });
+  const video = await createVideo({ ownerId: await testUser(), title: "t", originalFilename: "f.mp4", contentType: "video/mp4", sizeBytes: 1 });
   await transitionStatus(video.id, "uploading", "uploaded");
   return video.id;
 }

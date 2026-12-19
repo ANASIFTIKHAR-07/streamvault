@@ -31,7 +31,7 @@
 ### D2. Segments of 6 seconds, cut while encoding
 - **Short segments** react faster to a slow connection. **Long ones** mean fewer files. Six is the usual middle, and a multiple of our 2-second keyframes, so all qualities are cut at the same moments.
 - Segments **replace** the MP4. Keeping both would double the storage.
-- `.ts` and not the newer `.m4s`, because FFmpeg can encrypt `.ts` segments for Module 5.
+- `.ts` and not the newer `.m4s`, because encrypting a whole `.ts` file works in every player (Module 5).
 
 ### D3. A new folder for every attempt
 `videos/{id}/hls/{quality}/{claim id}/seg_00000.ts`
@@ -42,6 +42,8 @@
 - **Clean-up:** after a job, Postgres is *asked* which folder counts, and the others of that quality are deleted. Asking matters: if the connection drops during "save", the worker can't know whether it was saved.
 
 ### D4. The API builds the master playlist for every request
+> *Changed in Module 5: both kinds of playlist now come from the API, need a ticket, and are never cached (ADR 0005).*
+
 - **Why not a file?** It changes when 1080p arrives later, and several workers would have to rewrite it at the same moment.
 - **Cost:** one small query per opened video. `max-age=5` lets a CDN answer a rush of viewers.
 
@@ -85,8 +87,8 @@ With its default settings the player *did* switch, but after a slow moment it st
 With both, it asks for 720p again after 4 segments. The price: it reacts more to short dips. The 30-second buffer absorbs those.
 
 ## Known limits
-- ⚠️ **Anyone with a segment's address can open it.** The bucket allows reading below `videos/*/hls/`; originals and file lists stay private. Module 5 closes this. Until then: not on the internet.
-- **A viewer is a random id in the browser.** Nobody is logged in, so numbers can be faked, and another browser means another viewer. Module 5 replaces it.
+- ~~Anyone with a segment's address can open it.~~ Solved in Module 5: segments are encrypted.
+- ~~A viewer is a random id in the browser.~~ Solved in Module 5: accounts.
 - **A quality that becomes ready while you watch** appears when you open the video again.
 - **Statistics read the raw events.** Fine for thousands of views. For millions we'd add a small table with totals per day.
 - **No CDN yet.** The cache headers are ready for one; Module 7 measures the hit rate.

@@ -1,21 +1,5 @@
-/**
- * api.ts: every network call the upload page makes. No retries and no state here.
- *
- * Failures are sorted into two kinds, because they need opposite reactions:
- *   TemporaryError: no connection, server restarting → try again
- *   PermanentError: the server understood and said no → stop and tell the user
- */
-export class TemporaryError extends Error {}
-/** Storage answered, but said no. Worth a few retries (an expired URL), not endless ones. */
-export class StorageRefusedError extends TemporaryError {}
-export class PermanentError extends Error {
-  constructor(
-    readonly code: string,
-    readonly details: Record<string, unknown> = {},
-  ) {
-    super(code);
-  }
-}
+/** api.ts: every network call the upload page makes. */
+import { StorageRefusedError, TemporaryError, call } from "../http.js";
 
 export type UploadPlan = { videoId: string; partSizeBytes: number; totalParts: number };
 export type UploadProgress = UploadPlan & { status: string; uploadedParts: number[] };
@@ -41,41 +25,15 @@ export type UploadApi = {
   complete(videoId: string, signal: AbortSignal): Promise<void>;
 };
 
-const API_TIMEOUT_MS = 30_000;
 // Joining thousands of parts can take storage a while.
 const COMPLETE_TIMEOUT_MS = 10 * 60_000;
 // A pulled cable often gives NO error: the request just goes quiet.
 const STALL_MS = 30_000;
 
-async function call<T>(
-  path: string,
-  signal: AbortSignal,
-  body?: object,
-  timeoutMs = API_TIMEOUT_MS,
-): Promise<T> {
-  let res: Response;
-  let data: Record<string, unknown>;
-  try {
-    res = await fetch(`/api${path}`, {
-      method: body ? "POST" : "GET",
-      headers: body && { "content-type": "application/json" },
-      body: body && JSON.stringify(body),
-      signal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]),
-    });
-    data = (await res.json()) as Record<string, unknown>;
-  } catch (err) {
-    signal.throwIfAborted(); // the user paused: not a network problem
-    throw new TemporaryError("API unreachable", { cause: err });
-  }
-  if (res.ok) return data as T;
-  if (res.status >= 500 || res.status === 429) throw new TemporaryError(`API ${res.status}`);
-  const { error, ...details } = data;
-  throw new PermanentError(String(error), details);
-}
-
 export type VideoStatus = {
   videoId: string;
   title: string;
+  role: "owner" | "viewer";
   durationMs: number | null;
   status: string;
   failureReason: string | null;
@@ -86,27 +44,37 @@ export type VideoStatus = {
   }[];
 };
 
-export type VideoSummary = { videoId: string; title: string; status: string };
+export type VideoSummary = {
+  videoId: string;
+  title: string;
+  status: string;
+  role: "owner" | "viewer";
+};
 
 export const listVideos = async (signal: AbortSignal) =>
-  (await call<{ videos: VideoSummary[] }>("/videos", signal)).videos;
+  (await call<{ videos: VideoSummary[] }>("/videos", { signal })).videos;
 
 export const getVideoStatus = (videoId: string, signal: AbortSignal) =>
-  call<VideoStatus>(`/videos/${videoId}`, signal);
+  call<VideoStatus>(`/videos/${videoId}`, { signal });
 
 export const uploadApi: UploadApi = {
-  start: (input, signal) => call("/uploads", signal, input),
-  progress: (videoId, signal) => call(`/uploads/${videoId}`, signal),
+  start: (input, signal) => call("/uploads", { signal, body: input }),
+  progress: (videoId, signal) => call(`/uploads/${videoId}`, { signal }),
 
   async signPart(videoId, partNumber, signal) {
-    const { parts } = await call<{ parts: SignedPart[] }>(`/uploads/${videoId}/part-urls`, signal, {
-      partNumbers: [partNumber],
+    const { parts } = await call<{ parts: SignedPart[] }>(`/uploads/${videoId}/part-urls`, {
+      signal,
+      body: { partNumbers: [partNumber] },
     });
     return parts[0]!;
   },
 
   async complete(videoId, signal) {
-    await call(`/uploads/${videoId}/complete`, signal, {}, COMPLETE_TIMEOUT_MS);
+    await call(`/uploads/${videoId}/complete`, {
+      signal,
+      body: {},
+      timeoutMs: COMPLETE_TIMEOUT_MS,
+    });
   },
 
   /** XMLHttpRequest, because fetch can't report upload progress. */

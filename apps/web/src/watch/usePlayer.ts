@@ -1,12 +1,17 @@
 /**
  * usePlayer.ts: connects hls.js, the <video> element and the reporter.
  *
+ * Before anything plays, we ask the server for a ticket. It may say no at any moment:
+ * access taken away, or another device took over. Then everything stops and `blocked`
+ * says why.
+ *
  * hls.js does the adaptive part: it measures how fast each segment arrives, looks at how
  * many seconds are buffered, and picks the quality of the next segment.
  */
 import Hls from "hls.js";
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
-import { getPosition, masterUrl, sendReport } from "./api.js";
+import { PermanentError, TemporaryError } from "../http.js";
+import { getPosition, masterUrl, openPlayback, sendReport } from "./api.js";
 import { PlaybackReporter, REPORT_MS, resumeAt } from "./reporter.js";
 
 export const AUTO = -1;
@@ -20,11 +25,16 @@ export type PlayerView = {
   chosen: number;
   resumedAtMs: number;
   problem?: string;
+  /** Why the server doesn't let us play: "other_device", "not_found" (no access), ... */
+  blocked?: string;
 };
 
 const EMPTY: PlayerView = { qualities: [], chosen: AUTO, resumedAtMs: 0 };
 const RETRY_MS = 3_000;
+const TOO_MANY_MS = 10_000;
 const BUFFER_SECONDS = 30;
+/** A ticket lasts 5 minutes. After a long pause, get a new one before playing on. */
+const TICKET_FRESH_MS = 4 * 60_000;
 
 export function usePlayer(
   videoRef: RefObject<HTMLVideoElement | null>,
@@ -33,6 +43,7 @@ export function usePlayer(
 ) {
   const [view, setView] = useState<PlayerView>(EMPTY);
   const hlsRef = useRef<Hls>(undefined);
+  const [attempt, setAttempt] = useState({ number: 0, takeOver: false });
 
   useEffect(() => {
     const video = videoRef.current!;
@@ -40,11 +51,44 @@ export function usePlayer(
     const { signal } = stop;
     const openedAt = performance.now();
     const reporter = new PlaybackReporter({
-      send: (report, leaving) => sendReport(videoId, report, leaving),
+      send: async (report, leaving) => {
+        if (blocked) return;
+        try {
+          await sendReport(videoId, report, leaving);
+          ticketAt = performance.now(); // every report renews the ticket
+        } catch (err) {
+          if (err instanceof PermanentError) block(err.code);
+          throw err;
+        }
+      },
       positionMs: () => video.currentTime * 1000,
     });
     const update = (change: Partial<PlayerView>) => setView((v) => ({ ...v, ...change }));
     setView(EMPTY);
+
+    // ── Permission ──
+    let blocked = false;
+    let ticketAt = 0;
+    const block = (reason: string) => {
+      if (blocked || signal.aborted) return;
+      blocked = true;
+      video.pause();
+      hlsRef.current?.destroy(); // also throws away what's buffered
+      hlsRef.current = undefined;
+      update({ blocked: reason });
+    };
+    /** False if we may not play (then `blocked` is set). Throws if there's no connection. */
+    const getTicket = async (takeOver = false): Promise<boolean> => {
+      try {
+        await openPlayback(videoId, takeOver, signal);
+        ticketAt = performance.now();
+        return true;
+      } catch (err) {
+        if (!(err instanceof PermanentError)) throw err;
+        block(err.code);
+        return false;
+      }
+    };
 
     // ── What happens on screen → events ──
     let stalledAt: number | undefined;
@@ -56,7 +100,10 @@ export function usePlayer(
       signal,
       once: true,
     });
-    on("play", () => reporter.event("play"));
+    on("play", () => {
+      reporter.event("play");
+      if (performance.now() - ticketAt > TICKET_FRESH_MS) void getTicket().catch(() => {});
+    });
     on("playing", () => {
       reporter.setMoving(true);
       if (stalledAt !== undefined) reporter.event("stall", performance.now() - stalledAt);
@@ -96,6 +143,17 @@ export function usePlayer(
 
     // ── Load the video ──
     void (async () => {
+      for (let first = true; ; first = false) {
+        try {
+          if (!(await getTicket(attempt.takeOver && first))) return;
+          break;
+        } catch (err) {
+          if (!(err instanceof TemporaryError)) throw err;
+          update({ problem: "Connection lost. Trying again…" });
+          await new Promise((resolve) => setTimeout(resolve, RETRY_MS));
+          signal.throwIfAborted();
+        }
+      }
       const resumedAtMs = resumeAt(await getPosition(videoId, signal), durationMs);
       if (signal.aborted) return;
       update({ resumedAtMs });
@@ -136,17 +194,42 @@ export function usePlayer(
       });
       hls.on(Hls.Events.FRAG_BUFFERED, () => update({ problem: undefined }));
 
+      /**
+       * Loading stopped. Was it the connection, or did our server say no? A "no" (an
+       * expired ticket, another device) isn't solved by repeating the request, only by
+       * asking for a new ticket. The answer also tells us if we must stop.
+       */
+      let recovering = false;
+      let recoveredAt = -Infinity;
+      const recover = async (status: number) => {
+        if (recovering) return;
+        recovering = true;
+        hls.stopLoad();
+        const tooMany = status === 429;
+        const refused = status >= 400 && status < 500 && !tooMany;
+        // Once at once; if that didn't help, not faster than any other retry.
+        const now = refused && performance.now() - recoveredAt > 10_000;
+        if (tooMany) update({ problem: "Too many requests. Waiting a moment…" });
+        else if (!now) update({ problem: "Connection lost. Trying again…" });
+        await new Promise((r) => setTimeout(r, tooMany ? TOO_MANY_MS : now ? 0 : RETRY_MS));
+        recoveredAt = performance.now();
+        const allowed = signal.aborted || blocked ? false : refused ? await getTicket().catch(() => true) : true;
+        recovering = false;
+        if (!allowed || signal.aborted) return;
+        if (hls.levels.length === 0) hls.loadSource(masterUrl(videoId));
+        else hls.startLoad();
+      };
+
       let lastRepair = -Infinity;
       hls.on(Hls.Events.ERROR, (_event, error) => {
-        if (!error.fatal) return; // hls.js solves these itself
-        reporter.event("error");
+        const status = error.response?.code ?? 0;
+        // Segments come from storage, everything else from our API.
+        const refusedByUs =
+          status >= 400 && status < 500 && error.details !== Hls.ErrorDetails.FRAG_LOAD_ERROR;
+        if (!error.fatal && !refusedByUs) return; // hls.js solves these itself
+        if (!refusedByUs) reporter.event("error");
         if (error.type === Hls.ErrorTypes.NETWORK_ERROR) {
-          update({ problem: "Connection lost. Trying again…" });
-          setTimeout(() => {
-            if (signal.aborted) return;
-            if (hls.levels.length === 0) hls.loadSource(masterUrl(videoId));
-            else hls.startLoad();
-          }, RETRY_MS);
+          void recover(status);
         } else if (error.type === Hls.ErrorTypes.MEDIA_ERROR && performance.now() - lastRepair > 5_000) {
           lastRepair = performance.now();
           hls.recoverMediaError();
@@ -168,7 +251,7 @@ export function usePlayer(
       hlsRef.current?.destroy();
       hlsRef.current = undefined;
     };
-  }, [videoRef, videoId, durationMs]);
+  }, [videoRef, videoId, durationMs, attempt]);
 
   const choose = useCallback((level: number) => {
     const hls = hlsRef.current;
@@ -177,5 +260,11 @@ export function usePlayer(
     setView((v) => ({ ...v, chosen: level }));
   }, []);
 
-  return { view, choose };
+  /** Start again; with `takeOver`, as the account's only device. */
+  const retry = useCallback(
+    (takeOver: boolean) => setAttempt((a) => ({ number: a.number + 1, takeOver })),
+    [],
+  );
+
+  return { view, choose, retry };
 }

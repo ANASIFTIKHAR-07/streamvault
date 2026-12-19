@@ -4,7 +4,7 @@
  * Other modules never query this table directly (ADR 0001, D4); they call
  * videos/service.ts. No business rules here, only data access.
  */
-import { and, desc, eq, isNull, ne, sql } from "drizzle-orm";
+import { and, eq, isNull, sql } from "drizzle-orm";
 import { db, type DbOrTx } from "../../db/index.js";
 import { videos, type NewVideo, type Video, type VideoStatus } from "../../db/schema.js";
 
@@ -24,16 +24,6 @@ export async function findActiveVideoById(
     .from(videos)
     .where(and(eq(videos.id, id), isNull(videos.deletedAt)));
   return video;
-}
-
-/** Expired uploads are left out: there's nothing to see. */
-export async function findNewestVideos(limit: number): Promise<Video[]> {
-  return db
-    .select()
-    .from(videos)
-    .where(and(isNull(videos.deletedAt), ne(videos.status, "expired")))
-    .orderBy(desc(videos.createdAt))
-    .limit(limit);
 }
 
 /**

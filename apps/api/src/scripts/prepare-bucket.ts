@@ -47,10 +47,9 @@ async function allowWebPage(): Promise<void> {
 }
 
 /**
- * Anyone may READ the segments; everything else stays private, above all the originals.
- *
- * TEMPORARY: until Module 5 signs and encrypts playback, whoever has a segment's
- * address can open it. Fine on this machine, not on the internet.
+ * Anyone may READ the segments (*.ts), because they are encrypted: without a key from
+ * our API they are noise. That's what lets any CDN deliver them.
+ * Everything else stays private: the originals, and the playlists.
  */
 async function allowReadingSegments(): Promise<void> {
   const Policy = JSON.stringify({
@@ -60,7 +59,7 @@ async function allowReadingSegments(): Promise<void> {
         Effect: "Allow",
         Principal: "*",
         Action: ["s3:GetObject"],
-        Resource: [`arn:aws:s3:::${bucket}/videos/*/hls/*`],
+        Resource: [`arn:aws:s3:::${bucket}/videos/*/hls/*.ts`],
       },
     ],
   });

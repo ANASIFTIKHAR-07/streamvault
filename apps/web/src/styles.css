@@ -150,6 +150,55 @@ select {
 .stats dt { color: var(--quiet); font-size: 0.9375rem; }
 .stats dd { margin: 0; font-size: 1.5rem; font-weight: 600; font-variant-numeric: tabular-nums; }
 
+.account {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.75rem 1.25rem;
+  border-bottom: 1px solid var(--line);
+}
+.sign-in { max-width: 26rem; }
+
+.stage { position: relative; display: grid; align-items: center; background: #000; border-radius: 6px; overflow: hidden; }
+.stage:fullscreen { border-radius: 0; }
+.stage:fullscreen video { width: 100vw; height: 100vh; aspect-ratio: auto; }
+.watermark {
+  position: absolute;
+  pointer-events: none;
+  color: #fff;
+  opacity: 0.6;
+  font-size: clamp(0.75rem, 1.6vw, 1.125rem);
+  text-shadow: 0 0 2px #000, 0 0 4px #000; /* readable on bright and dark scenes */
+  white-space: nowrap;
+}
+.blocked {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 1rem;
+  padding: 1rem;
+  text-align: center;
+  background: #000;
+  color: #fff;
+}
+
+.sharing { gap: 0.75rem; }
+.sharing ul { list-style: none; }
+.sharing li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.625rem 0;
+  border-top: 1px solid var(--line);
+}
+.sharing form { display: flex; flex-wrap: wrap; align-items: end; gap: 0.75rem; }
+.sharing form label { flex: 1 1 14rem; }
+.sharing form button { padding-block: 0.625rem; }
+
 @media (prefers-reduced-motion: reduce) {
   .bar div { transition: none; }
 }

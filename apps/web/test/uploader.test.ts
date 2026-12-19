@@ -3,13 +3,8 @@
  * The fake keeps real part contents, so we can check the final bytes.
  */
 import { describe, expect, it } from "vitest";
-import {
-  PermanentError,
-  StorageRefusedError,
-  TemporaryError,
-  type NewUpload,
-  type UploadApi,
-} from "../src/upload/api.js";
+import { PermanentError, StorageRefusedError, TemporaryError } from "../src/http.js";
+import { type NewUpload, type UploadApi } from "../src/upload/api.js";
 import { Uploader, backoffMs, type Snapshot } from "../src/upload/uploader.js";
 
 const PART = 10;

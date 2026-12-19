@@ -7,10 +7,11 @@
  *   POST /uploads/:videoId/complete    join + finish  → safe to repeat
  *
  * File bytes never come here. Fastify also refuses bodies over 1 MB by default.
- * There is no login yet (Module 5): do not expose this API to the internet.
+ * Behind requireLogin, and everyone only sees their own uploads.
  */
-import type { FastifyInstance, FastifyReply } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
+import { ownedVideo } from "../access/routes.js";
 import * as uploads from "./service.js";
 
 const StartBody = z.object({
@@ -30,11 +31,17 @@ const PartUrlsBody = z.object({
 type Params = { Params: { videoId: string } };
 
 export async function uploadRoutes(app: FastifyInstance): Promise<void> {
+  // Someone else's upload answers like one that doesn't exist.
+  app.addHook("preHandler", async (request, reply) => {
+    const { videoId } = request.params as { videoId?: string };
+    if (videoId && !(await ownedVideo(request as FastifyRequest<Params>, reply))) return reply;
+  });
+
   app.post("/uploads", async (request, reply) => {
     const body = StartBody.safeParse(request.body);
     if (!body.success) return invalid(reply, body.error);
     const { filename, ...rest } = body.data;
-    const result = await uploads.startUpload({ ...rest, originalFilename: filename });
+    const result = await uploads.startUpload({ ...rest, originalFilename: filename, ownerId: request.login.user.id });
     if (!result.ok) return fail(reply, result);
     const { ok: _, ...upload } = result;
     return reply.code(201).send(upload);

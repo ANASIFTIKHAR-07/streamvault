@@ -16,6 +16,12 @@ const EnvSchema = z.object({
   // The web page allowed to upload to storage from a browser (CORS)
   WEB_ORIGIN: z.url().default("http://localhost:5173"),
 
+  // Signs playback tickets. Changing it only makes players fetch a new ticket.
+  TICKET_SECRET: z.string().min(32),
+  // Cookies only over HTTPS. Must be true everywhere except on http://localhost
+  COOKIE_SECURE: z.enum(["true", "false"]).optional(),
+  QUEUE_PREFIX: z.string().min(1).default("svi"), // keeps test and real keys in Redis apart
+
   UPLOAD_MAX_BYTES: z.coerce.number().int().positive().default(10 * 1024 ** 3), // 10 GB
   // S3 rule: every part except the last must be at least 5 MB
   UPLOAD_PART_BYTES: z.coerce.number().int().min(5 * 1024 ** 2).max(5 * 1024 ** 3).default(10 * 1024 ** 2),
@@ -42,6 +48,9 @@ export const config = {
   ...baseConfig,
   api: { port: env.API_PORT },
   s3: { ...baseConfig.s3, publicEndpoint: env.S3_PUBLIC_ENDPOINT },
+  ticketSecret: env.TICKET_SECRET,
+  cookies: { secure: env.COOKIE_SECURE ? env.COOKIE_SECURE === "true" : baseConfig.env === "production" },
+  redisPrefix: env.QUEUE_PREFIX,
   mediaBaseUrl: env.MEDIA_BASE_URL ?? `${env.S3_PUBLIC_ENDPOINT}/${baseConfig.s3.bucket}`,
   web: { origin: new URL(env.WEB_ORIGIN).origin }, // no trailing slash: CORS compares exactly
   uploads: {

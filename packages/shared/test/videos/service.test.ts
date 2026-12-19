@@ -4,6 +4,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { testUser } from "../setup/owner.js";
 import { closeClients, pgPool } from "../../src/clients.js";
 import {
   createVideo,
@@ -15,8 +16,9 @@ import type { VideoStatus } from "../../src/db/schema.js";
 
 const EIGHT_GB = 8 * 1024 ** 3; // 8,589,934,592 bytes: bigger than a Postgres INTEGER can hold
 
-function newVideo(sizeBytes = 1_000_000) {
+async function newVideo(sizeBytes = 1_000_000) {
   return createVideo({
+    ownerId: await testUser(),
     title: "Closures explained",
     originalFilename: "lecture.mp4",
     contentType: "video/mp4",

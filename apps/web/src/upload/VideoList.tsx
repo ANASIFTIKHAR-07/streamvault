@@ -29,7 +29,7 @@ export function VideoList() {
             ) : (
               <a className="name" href={`/watch/${v.videoId}`}>{v.title}</a>
             )}
-            <span className="quiet">{STATUS[v.status] ?? v.status}</span>
+            <span className="quiet">{v.role === "viewer" ? "Shared with you" : (STATUS[v.status] ?? v.status)}</span>
           </li>
         ))}
       </ul>

@@ -15,6 +15,7 @@ import { buildApp } from "../../src/app.js";
 import { closeClients, pgPool, s3 } from "@streamvault/shared";
 import { config } from "../../src/config.js";
 import { cleanupUploads } from "../../src/modules/uploads/service.js";
+import { signedIn, type Client } from "../setup/client.js";
 import * as storage from "../../src/modules/uploads/storage.js";
 import { deleteVideo, getVideo, originalKey } from "@streamvault/shared";
 
@@ -24,9 +25,11 @@ const FILE = randomBytes(11 * MB); // 3 parts: 5 + 5 + 1 MB
 const Bucket = config.s3.bucket;
 
 let app: Awaited<ReturnType<typeof buildApp>>;
+let me: Client;
 
 beforeAll(async () => {
   app = await buildApp();
+  me = await signedIn(app);
 });
 beforeEach(async () => {
   await pgPool.query("TRUNCATE videos, outbox_events CASCADE");
@@ -38,7 +41,7 @@ afterAll(async () => {
 
 // ── Helpers: what a browser would do ────────────────────────────────────────────
 
-const post = (url: string, payload?: object) => app.inject({ method: "POST", url, payload });
+const post = (url: string, payload?: object) => me.inject({ method: "POST", url, payload });
 
 const startRequest = (overrides: object = {}) =>
   post("/uploads", {
@@ -71,7 +74,7 @@ async function sendParts(videoId: string, partNumbers: number[]) {
   }
 }
 
-const progress = async (videoId: string) => (await app.inject(`/uploads/${videoId}`)).json();
+const progress = async (videoId: string) => (await me.inject(`/uploads/${videoId}`)).json();
 const complete = (videoId: string) => post(`/uploads/${videoId}/complete`);
 
 const makeExpired = (videoId: string) =>
@@ -177,7 +180,7 @@ describe("upload and resume", () => {
 
   it("answers 404 for unknown and malformed ids", async () => {
     for (const id of [randomUUID(), "not-a-uuid"]) {
-      expect((await app.inject(`/uploads/${id}`)).statusCode).toBe(404);
+      expect((await me.inject(`/uploads/${id}`)).statusCode).toBe(404);
       expect((await complete(id)).statusCode).toBe(404);
       expect((await post(`/uploads/${id}/part-urls`, { partNumbers: [1] })).statusCode).toBe(404);
     }
@@ -190,13 +193,23 @@ describe("GATE: file bytes never pass through the API", () => {
     const [part] = await sign(id, [1]);
     expect(new URL(part!.url).origin).toBe(new URL(config.s3.publicEndpoint).origin);
 
-    const res = await app.inject({
+    const res = await me.inject({
       method: "POST",
       url: `/uploads/${id}/complete`,
       headers: { "content-type": "application/json" },
       payload: Buffer.alloc(2 * MB, " "),
     });
     expect(res.statusCode).toBe(413);
+  });
+});
+
+describe("someone else's upload", () => {
+  it("looks like it doesn't exist: no progress, no URLs, no completing", async () => {
+    const id = await start();
+    const other = await signedIn(app, "other@test.local");
+    expect((await other.inject(`/uploads/${id}`)).statusCode).toBe(404);
+    expect((await other.post(`/uploads/${id}/part-urls`, { partNumbers: [1] })).statusCode).toBe(404);
+    expect((await other.post(`/uploads/${id}/complete`)).statusCode).toBe(404);
   });
 });
 

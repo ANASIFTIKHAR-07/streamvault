@@ -1,6 +1,7 @@
 /** INTEGRATION tests: progress and events against real Postgres. */
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { testUser } from "../setup/owner.js";
 import { closeClients, createVideo, pgPool, playback } from "../../src/index.js";
 
 beforeAll(() => playback.maintainPartitions());
@@ -10,17 +11,17 @@ beforeEach(async () => {
 afterAll(closeClients);
 
 const newVideo = async () =>
-  (await createVideo({ title: "t", originalFilename: "f.mp4", contentType: "video/mp4", sizeBytes: 1 })).id;
+  (await createVideo({ ownerId: await testUser(), title: "t", originalFilename: "f.mp4", contentType: "video/mp4", sizeBytes: 1 })).id;
 type Event = playback.PlaybackReport["events"][number];
 const event = (seq: number, type: Event["type"], value?: number, at = Date.now()): Event =>
   ({ seq, type, at, positionMs: 1000, value });
-const report = (videoId: string, over: Partial<playback.PlaybackReport> = {}): playback.PlaybackReport =>
-  ({ viewerId: randomUUID(), videoId, sessionId: randomUUID(), positionMs: 5000, events: [], ...over });
+const report = async (videoId: string, over: Partial<playback.PlaybackReport> = {}): Promise<playback.PlaybackReport> =>
+  ({ viewerId: await testUser(`${randomUUID()}@test.local`), videoId, sessionId: randomUUID(), positionMs: 5000, events: [], ...over });
 const countEvents = async () => (await pgPool.query("SELECT count(*)::int AS n FROM playback_events")).rows[0].n;
 
 describe("watch progress", () => {
   it("keeps one row per viewer and video, also when saves arrive together", async () => {
-    const r = report(await newVideo());
+    const r = await report(await newVideo());
     await Promise.all([1, 2, 3, 4, 5].map((n) => playback.record({ ...r, positionMs: n * 1000 })));
     await playback.record({ ...r, positionMs: 83_000 });
     expect(await playback.getPosition(r.viewerId, r.videoId)).toBe(83_000);
@@ -28,16 +29,16 @@ describe("watch progress", () => {
   });
 
   it("keeps viewers apart and starts at 0", async () => {
-    const r = report(await newVideo());
+    const r = await report(await newVideo());
     await playback.record(r);
     expect(await playback.getPosition(randomUUID(), r.videoId)).toBe(0);
   });
 
   it("saves nothing for an unknown video, and never a position past the end", async () => {
-    expect(await playback.record(report(randomUUID()))).toBe("not_found");
+    expect(await playback.record(await report(randomUUID()))).toBe("not_found");
     const id = await newVideo();
     await pgPool.query("UPDATE videos SET duration_ms = 60000 WHERE id = $1", [id]);
-    const r = report(id, { positionMs: 999_999 });
+    const r = await report(id, { positionMs: 999_999 });
     await playback.record(r);
     expect(await playback.getPosition(r.viewerId, id)).toBe(60_000);
   });
@@ -45,14 +46,14 @@ describe("watch progress", () => {
 
 describe("events", () => {
   it("a batch sent twice is counted once", async () => {
-    const r = report(await newVideo(), { events: [event(1, "start", 400), event(2, "play")] });
+    const r = await report(await newVideo(), { events: [event(1, "start", 400), event(2, "play")] });
     await playback.record(r);
     await playback.record(r);
     expect(await countEvents()).toBe(2);
   });
 
   it("survives a viewer whose clock says 1970", async () => {
-    await playback.record(report(await newVideo(), { events: [event(1, "play", undefined, 0)] }));
+    await playback.record(await report(await newVideo(), { events: [event(1, "play", undefined, 0)] }));
     const { rows } = await pgPool.query("SELECT occurred_at > now() - interval '1 minute' AS now FROM playback_events");
     expect(rows).toEqual([{ now: true }]);
   });
@@ -61,7 +62,7 @@ describe("events", () => {
     const id = await newVideo();
     for (let i = 1; i <= 20; i++) {
       const events = [event(1, "start", i * 100), event(2, "watched", 10_000), event(3, "stall", 500)];
-      await playback.record(report(id, { events }));
+      await playback.record(await report(id, { events }));
     }
     expect(await playback.getStats(id)).toEqual({
       viewers: 20, sessions: 20, watchedMs: 200_000, stalls: 20, stalledMs: 10_000, startupP50Ms: 1050, startupP95Ms: 1905,
@@ -82,7 +83,7 @@ describe("monthly tables", () => {
   });
 
   it("an event lands in its own month, and a question about this week skips the others", async () => {
-    await playback.record(report(await newVideo(), { events: [event(1, "play")] }));
+    await playback.record(await report(await newVideo(), { events: [event(1, "play")] }));
     expect((await pgPool.query(`SELECT 1 FROM ${month(0)}`)).rowCount).toBe(1);
     const { rows } = await pgPool.query("EXPLAIN SELECT * FROM playback_events WHERE occurred_at > now()");
     const plan = rows.map((r) => r["QUERY PLAN"]).join("\n");

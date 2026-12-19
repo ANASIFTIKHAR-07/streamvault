@@ -30,25 +30,25 @@ We don't store these paths in a column: anything that can be calculated from the
 
 ```
                               ┌──────────────────┐
-                              │      users       │  (Module 5)
+                              │      users       │  (Module 5: DONE)
                               │──────────────────│
                               │ id          PK   │
                               │ email    UNIQUE  │
                               │ password_hash    │
-                              │ role             │  creator | viewer
+                              │ created_at       │  1 ─── N login_sessions (token_hash)
                               └──┬───────┬────┬──┘
                    owns 1 ─── N  │       │    │ 1 ─── 1
-                                 │       │    └────────────────► active_devices  (Module 5)
-                                 │       │                       user_id PK/FK, device_id, last_seen_at
+                                 │       │    └────────────────► active_devices  (Mod 5: DONE)
+                                 │       │                       user_id PK/FK, login_id FK, last_seen_at
                                  │       │ N ─── M  (may watch)
-                                 │       └──────────► video_access (Module 5)
+                                 │       └──────────► video_access (Module 5: DONE)
                                  │                    user_id FK ┐ composite PK
                                  ▼                    video_id FK┘
 ┌───────────────────┐  1 ── 1  ┌─────────────────────────┐
 │  upload_sessions  │◄─────────│         videos          │  (Module 1: DONE)
 │  (Module 2: DONE) │          │─────────────────────────│
 │ video_id  PK/FK   │          │ id                PK    │
-│ s3_upload_id      │          │ owner_id   FK (Mod 5)   │
+│ s3_upload_id      │          │ owner_id          FK    │
 │ part_size_bytes   │          │ title                   │
 │ total_parts       │          │ original_filename       │
 │ expires_at        │          │ content_type            │
@@ -59,9 +59,9 @@ We don't store these paths in a column: anything that can be calculated from the
                                │ created_at / updated_at │
                                │ deleted_at   (soft del) │
                                └──┬──────┬──────┬────┬───┘
-                    1 ─── N       │      │      │    │       1 ─── 1
-     renditions (Mod 3: DONE) ◄───┘      │      │    └──────► video_keys (Module 5)
-     id PK, video_id FK, essential,      │      │             video_id PK/FK, encrypted AES key
+                    1 ─── N       │      │      │    │       1 ─── N
+     renditions (Mod 3: DONE) ◄───┘      │      │    └──────► video_keys (Module 5: DONE)
+     id PK, video_id FK, essential,      │      │             video_id FK + key_number: PK, encrypted_key
      quality, width, height,             │      │
      bitrate_kbps, status, claim_id,     │      │ 1 ─── N
      heartbeat_at, attempts, error       │      └───────────► transcript_segments (Module 6)
@@ -76,7 +76,7 @@ We don't store these paths in a column: anything that can be calculated from the
      viewer_id   ┐ composite PK              session_id, seq, occurred_at: composite PK
      video_id FK ┘                           video_id, viewer_id, type,
      position_ms, updated_at                 position_ms, value
-     (viewer_id → users in Module 5)         PARTITIONED BY month of occurred_at
+     (viewer_id → users)                     PARTITIONED BY month of occurred_at
 
  ── reliability (Module 3: DONE) ──────────────────────────────────────────────────────
      outbox_events
@@ -92,6 +92,8 @@ We don't store these paths in a column: anything that can be calculated from the
 | videos → renditions | **1 : N** | `renditions.video_id` FK + `UNIQUE(video_id, quality)` | One video, many qualities, never two 720p rows |
 | users ↔ videos (access) | **N : M** | link table `video_access` with composite PK | Many viewers can watch a video; a viewer can watch many videos |
 | users ↔ videos (progress) | **N : M with data** | `watch_progress` with composite PK + `position_ms` | "This viewer is 12:34 into this video" |
+| videos → video_keys | **1 : N** | composite PK `(video_id, key_number)` | A new key for every minute of video |
+| users → login_sessions | **1 : N** | `login_sessions.user_id` FK | One row per signed-in browser |
 | users → active_devices | **1 : 1** | `active_devices.user_id` is PK | The "1 active device per account" rule, enforced by the database |
 | videos → transcript_segments | **1 : N** | `transcript_segments.video_id` FK | A video's transcript is split into searchable chunks |
 
@@ -138,7 +140,7 @@ Same domain, two shapes, because they answer different questions. Append-only ta
 Videos are soft-deleted (`deleted_at`), so their child rows stay. When the cleanup job later *hard*-deletes a video, its renditions, segments and chapters go with it (`ON DELETE CASCADE`). They have no meaning without the video.
 
 ### D10. `owner_id` arrives in Module 5, not now
-We don't have users until Module 5 (authentication). Adding a foreign key to a table that doesn't exist isn't possible, and building auth now would break our scope rule. When Module 5 adds `users`, a migration adds `videos.owner_id`. This is exactly what migrations are for: **the schema grows as the product grows.**
+We don't have users until Module 5 (authentication). Adding a foreign key to a table that doesn't exist isn't possible, and building auth now would break our scope rule. When Module 5 adds `users`, a migration adds `videos.owner_id`. (Done in migration 0004, in three steps: add the column empty, fill it, make it required. Adding a required column to a table with rows fails.) This is exactly what migrations are for: **the schema grows as the product grows.**
 
 ---
 
@@ -247,7 +249,7 @@ No foreign key, because `subject_id` points at different tables. It's a message,
 
 ```sql
 CREATE TABLE watch_progress (
-  viewer_id    uuid        NOT NULL,          -- a random id per browser until Module 5
+  viewer_id    uuid        NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   video_id     uuid        NOT NULL REFERENCES videos(id) ON DELETE CASCADE,
   position_ms  integer     NOT NULL CHECK (position_ms >= 0),
   updated_at   timestamptz NOT NULL DEFAULT now(),
@@ -285,6 +287,53 @@ CREATE INDEX ... ON playback_events (video_id, occurred_at);
 
 New on `renditions`: `output_id` (the valid folder), `peak_bps`, `average_bps`, `codecs`. A `CHECK` makes sure a `ready` row has all of them, because the player can't start without.
 
+### Accounts and security (Module 5)
+
+```sql
+CREATE TABLE users (
+  id             uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  email          text NOT NULL UNIQUE CHECK (email = lower(email)),
+  password_hash  text NOT NULL,               -- scrypt with its own salt
+  created_at     timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE login_sessions (                 -- one per signed-in browser
+  id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id     uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  token_hash  text NOT NULL UNIQUE,           -- the cookie itself is never stored
+  created_at  timestamptz NOT NULL DEFAULT now(),
+  expires_at  timestamptz NOT NULL
+);
+
+CREATE TABLE active_devices (
+  user_id       uuid PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  login_id      uuid NOT NULL REFERENCES login_sessions(id) ON DELETE CASCADE,
+  last_seen_at  timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE video_access (
+  user_id     uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  video_id    uuid NOT NULL REFERENCES videos(id) ON DELETE CASCADE,
+  created_at  timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (user_id, video_id)
+);
+
+CREATE TABLE video_keys (
+  video_id       uuid    NOT NULL REFERENCES videos(id) ON DELETE CASCADE,
+  key_number     integer NOT NULL,            -- 0 = the first minute
+  encrypted_key  bytea   NOT NULL CHECK (octet_length(encrypted_key) = 44),
+  PRIMARY KEY (video_id, key_number)
+);
+```
+
+What to notice:
+- **A business rule as a primary key:** "one active device" can't be broken by a bug in our code, because `active_devices` can't hold two rows for one user.
+- **Access is a row, not a flag.** Giving access is an `INSERT`, taking it away a `DELETE`, and "since when?" comes for free.
+- **Two indexes on a link table:** the key `(user_id, video_id)` answers "what may Sara watch?". The other direction, "who may watch this?", needs its own index on `video_id`.
+- **The `CHECK` on 44 bytes** is a safety net: a key that someone forgot to encrypt has 16 bytes and is refused.
+- **Different `ON DELETE` on purpose:** deleting a user removes logins and access, but a user who still owns videos can't be deleted. Videos must never vanish as a side effect.
+- **No `role` column.** You're the owner of a video, not "an owner".
+
 New on `videos` (Module 3): `duration_ms`, `width`, `height` (found by the file check) and `prepare_attempts`.
 
 ## 5. How this schema scales
@@ -314,7 +363,7 @@ Scalable means: **more load is handled by adding machines, not by redesigning ta
 | 2 ✅ | `upload_sessions`; `expired` status |
 | 3 ✅ | `renditions`, `outbox_events`; file facts on `videos` |
 | 4 ✅ | `watch_progress`, `playback_events` (by month); output facts on `renditions` |
-| 5 | `users`, `video_access`, `active_devices`, `video_keys`; `videos.owner_id` |
+| 5 ✅ | `users`, `login_sessions`, `video_access`, `active_devices`, `video_keys`; `videos.owner_id` |
 | 6 | `transcript_segments`, `chapters` |
 
 The plan can change as we learn. Any change gets a note in the PLAN.md change log.

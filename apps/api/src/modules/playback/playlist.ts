@@ -1,12 +1,14 @@
 /**
- * playlist.ts: the master playlist, "which qualities exist". Pure text, no I/O.
+ * playlist.ts: the two kinds of playlists, as text. Pure functions, no I/O.
  *
- * Built from Postgres for every request instead of being stored as a file. So it's
- * always up to date when 1080p arrives later, and four workers never fight over it.
+ * Addresses INSIDE our API are relative ("480p/index.m3u8"), so the browser sends its
+ * cookies along and we don't need to know our own domain. Segments are absolute: they
+ * come from storage or a CDN.
  */
 import { hlsOutputFolder, type Rendition } from "@streamvault/shared";
 
-export function masterPlaylist(videoId: string, ready: Rendition[], mediaBaseUrl: string): string {
+/** Which qualities exist? Built from Postgres, so it's always up to date. */
+export function masterPlaylist(ready: Rendition[]): string {
   const lines = ["#EXTM3U", "#EXT-X-VERSION:3", "#EXT-X-INDEPENDENT-SEGMENTS"];
   for (const r of ready) {
     const attributes = [
@@ -16,8 +18,14 @@ export function masterPlaylist(videoId: string, ready: Rendition[], mediaBaseUrl
       `CODECS="${r.codecs}"`,
       `NAME="${r.quality}"`, // for the quality menu: a 1920x800 film is "1080p", not "800p"
     ];
-    lines.push(`#EXT-X-STREAM-INF:${attributes.join(",")}`);
-    lines.push(`${mediaBaseUrl}/${hlsOutputFolder(videoId, r.quality, r.outputId!)}index.m3u8`);
+    lines.push(`#EXT-X-STREAM-INF:${attributes.join(",")}`, `${r.quality}/index.m3u8`);
   }
   return lines.join("\n") + "\n";
+}
+
+/** The worker's playlist, with the full address in front of every segment. */
+export function mediaPlaylist(stored: string, rendition: Rendition, mediaBaseUrl: string): string {
+  const { videoId, quality, outputId } = rendition;
+  const folder = `${mediaBaseUrl}/${hlsOutputFolder(videoId, quality, outputId!)}`;
+  return stored.replace(/^seg_/gm, `${folder}seg_`);
 }

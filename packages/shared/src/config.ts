@@ -43,6 +43,12 @@ const env = loadEnv(
     S3_BUCKET: z.string().min(3),
     S3_ACCESS_KEY: z.string().min(1),
     S3_SECRET_KEY: z.string().min(1),
+
+    // Encrypts the video keys in the database. If it's lost, every video must be
+    // processed again from its original.
+    KEY_ENCRYPTION_KEY: z
+      .string()
+      .refine((s) => Buffer.from(s, "base64").length === 32, "must be 32 random bytes in base64"),
   }),
 );
 
@@ -64,4 +70,5 @@ export const baseConfig = {
     accessKeyId: env.S3_ACCESS_KEY,
     secretAccessKey: env.S3_SECRET_KEY,
   },
+  keyEncryptionKey: Buffer.from(env.KEY_ENCRYPTION_KEY, "base64"),
 } as const;

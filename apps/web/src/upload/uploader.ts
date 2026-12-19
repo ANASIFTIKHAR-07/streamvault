@@ -10,14 +10,8 @@
  * the server. So "resume after pause", "resume after a refresh" and "resume after a
  * crash" are all the same code path, and it can't be wrong about what's stored.
  */
-import {
-  PermanentError,
-  StorageRefusedError,
-  TemporaryError,
-  type NewUpload,
-  type UploadApi,
-  type UploadPlan,
-} from "./api.js";
+import { PermanentError, StorageRefusedError, TemporaryError } from "../http.js";
+import { type NewUpload, type UploadApi, type UploadPlan } from "./api.js";
 
 export type UploadState = "ready" | "uploading" | "paused" | "finishing" | "done" | "failed";
 

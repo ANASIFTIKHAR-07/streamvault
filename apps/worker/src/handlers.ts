@@ -7,8 +7,9 @@
  */
 import { mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { hlsFolder, hlsOutputFolder, logger, processing } from "@streamvault/shared";
+import { hlsFolder, hlsOutputFolder, keys, logger, processing } from "@streamvault/shared";
 import { config } from "./config.js";
+import { encryptHls, keysNeeded } from "./encrypt.js";
 import { MediaError, probe, transcode } from "./media.js";
 import { deleteFolder, originalUrl, uploadHls } from "./storage.js";
 
@@ -79,6 +80,7 @@ export async function handleTranscode(renditionId: string, shutdown: AbortSignal
       signal,
       onProgress: (percent) => (progress = percent),
     });
+    await encryptHls(dir, files, await keys.ensureKeys(video.id, keysNeeded(files.length)));
     await beat(); // still ours? Ask before touching storage
     await uploadHls(dir, files, folder, signal);
 

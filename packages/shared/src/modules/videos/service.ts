@@ -20,6 +20,7 @@ export type TransitionResult =
   | { ok: false; reason: "conflict"; currentStatus: VideoStatus }; // someone changed it first
 
 export type CreateVideoInput = {
+  ownerId: string;
   title: string;
   originalFilename: string;
   contentType: string;
@@ -35,8 +36,6 @@ export async function getVideo(id: string): Promise<Video | undefined> {
   if (!isUuid(id)) return undefined;
   return repo.findActiveVideoById(id);
 }
-
-export const listNewestVideos = (limit: number) => repo.findNewestVideos(limit);
 
 /**
  * Move a video from `from` to `to`, safely under concurrency.
@@ -98,6 +97,6 @@ export {
 } from "./repository.js";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-function isUuid(value: string): boolean {
+export function isUuid(value: string): boolean {
   return UUID_RE.test(value);
 }

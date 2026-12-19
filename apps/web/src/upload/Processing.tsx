@@ -1,6 +1,7 @@
 /** Processing.tsx: after the upload, show how far each quality is. */
 import { useEffect, useState } from "react";
-import { getVideoStatus, PermanentError, type VideoStatus } from "./api.js";
+import { PermanentError } from "../http.js";
+import { getVideoStatus, type VideoStatus } from "./api.js";
 
 const POLL_MS = 2_000;
 

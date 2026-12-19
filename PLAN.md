@@ -115,12 +115,12 @@ Legend: 📄 = criterion from the artifact · ➕ = extra gate added for learnin
 ### Module 5: Security (Weeks 7–8)
 **Concepts:** authentication vs authorization, signed URLs and expiring tokens, HLS AES encryption and key server, watermarking, rate limiting, threat modeling
 
-- [ ] 📄 **Signed playback**: expired, forged or other-user tokens are rejected
-- [ ] 📄 **Viewer watermark** with the viewer's ID
-- [ ] 📄 **Device controls**: 1 active device per account
-- [ ] ➕ Directly downloaded segments are unplayable without the key
-- [ ] ➕ Rate limiting on playback and key endpoints
-- [ ] 📄 Threat model written, including what can't be prevented (screen recording)
+- [x] 📄 **Signed playback**: expired, forged or other-user tokens are rejected. *Evidence 2026-12-19: unit and HTTP tests for each case; against the Docker stack, a copied ticket got 403 and the shared link 404.*
+- [x] 📄 **Viewer watermark** with the viewer's ID. *Evidence: email and id over the picture, moving every 12 seconds, and part of the element that goes full screen. Real full screen still to be checked by hand: the test browser doesn't support it.*
+- [x] 📄 **Device controls**: 1 active device per account. *Evidence: a second device took over during playback; the browser stopped after 5 seconds. 10 devices at the same moment: exactly one wins.*
+- [x] ➕ Directly downloaded segments are unplayable without the key. *Evidence: ffprobe finds nothing playable in a downloaded segment; the same file opened with the key plays.*
+- [x] ➕ Rate limiting on playback and key endpoints. *Evidence: 60 key requests in a row → 40 answered, 20 refused; other viewers not affected.*
+- [x] 📄 Threat model written, including what can't be prevented (screen recording). *`docs/architecture/threat-model.md`*
 
 ### Module 6: Applied AI (Weeks 9–10)
 **Concepts:** speech-to-text, chunking, embeddings, pgvector, hybrid search, grounding and citations
@@ -185,6 +185,7 @@ Changing this plan itself (adding or removing a gate, changing the stack) needs 
 | 2 | 2026-12-18 → 2026-12-19 | Large uploads | **4 / 4** ✅ | Upload API and upload page done, 95 tests pass. In the browser, 1.5 GB survived storage being stopped and then frozen for 38s; 8 GB survived a full network cut. |
 | 3 | 2026-12-19 | Async processing | **5 / 5** ✅ | Outbox, one job per quality, heartbeats with claim ids, dead-letter queue. A dead worker's job restarts after about 2 minutes. |
 | 4 | 2026-12-19 | Streaming delivery | **3 / 3** ✅ | HLS segments, adaptive player, resume, playback events split by month. Segments are readable by anyone with the address until Module 5. |
+| 5 | 2026-12-19 | Security | **6 / 6** ✅ | Cookie login, access per video, signed tickets, a new key every minute, one active device, watermark, rate limits. Open before real customers: verified emails, password reset, who may sign up. |
 
 ## 11. Change log
 
@@ -200,4 +201,6 @@ Changing this plan itself (adding or removing a gate, changing the stack) needs 
 | 2026-12-19 | Shared code moved to `packages/shared` | API and worker need the same schema, state machine and rules. |
 | 2026-12-19 | Transition `processing → uploaded` removed, `uploaded → failed` added | Dead workers are handled per rendition; unusable files fail at the check (ADR 0003). |
 | 2026-12-19 | HLS segments replace the MP4 renditions | Keeping both would double the storage. Renditions made earlier are processed again by the migration (ADR 0004). |
+| 2026-12-19 | One key per **minute** of video instead of one per video | A key can't be taken back, so hand out small pieces (ADR 0005 D4). |
+| 2026-12-19 | Every account can upload and watch; no creator/viewer role | Being the owner is a property of a video, not of a person. |
 | 2026-12-18 | Claude writes the code; you own the design decisions | Your choice: focus on system design and data modeling. |

@@ -7,10 +7,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DeleteObjectCommand, GetObjectCommand, ListObjectsV2Command, PutObjectCommand } from "@aws-sdk/client-s3";
 import {
-  closeClients, createVideo, db, getVideo, originalKey, outbox, pgPool, processing, hlsOutputFolder, s3, transitionStatus,
+  closeClients, createVideo, db, getVideo, originalKey, outbox, pgPool, processing, hlsOutputFolder, keys, s3, transitionStatus,
 } from "@streamvault/shared";
 import { Worker } from "bullmq";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { testUser } from "../../../packages/shared/test/setup/owner.js";
 import { config } from "../src/config.js";
 import { handlePrepare, handleTranscode, ShutdownError } from "../src/handlers.js";
 import { createQueues, publish } from "../src/queues.js";
@@ -35,7 +36,7 @@ afterAll(async () => {
 });
 
 async function stored(body: Buffer): Promise<string> {
-  const video = await createVideo({ title: "t", originalFilename: "f.mp4", contentType: "video/mp4", sizeBytes: body.length });
+  const video = await createVideo({ ownerId: await testUser(), title: "t", originalFilename: "f.mp4", contentType: "video/mp4", sizeBytes: body.length });
   await s3.send(new PutObjectCommand({ Bucket, Key: originalKey(video.id), Body: body }));
   await transitionStatus(video.id, "uploading", "uploaded");
   return video.id;
@@ -52,10 +53,15 @@ async function download(folder: string): Promise<string> {
     expect(res.CacheControl).toContain("immutable");
     writeFileSync(join(target, Key.slice(folder.length)), await res.Body!.transformToByteArray());
   }
+  // Put the keys where the playlist looks for them, like our API does.
+  const videoId = folder.split("/")[1]!;
+  writeFileSync(join(target, "key0"), (await keys.getKey(videoId, 0))!);
+  const playlist = join(target, "index.m3u8");
+  writeFileSync(playlist, readFileSync(playlist, "utf8").replaceAll("../keys/0", "key0"));
   return join(target, "index.m3u8");
 }
 const ffprobe = (...args: string[]) =>
-  execFileSync("ffprobe", ["-v", "error", "-of", "csv=p=0", ...args], { encoding: "utf8" }).trim();
+  execFileSync("ffprobe", ["-v", "error", "-allowed_extensions", "ALL", "-extension_picky", "0", "-of", "csv=p=0", ...args], { encoding: "utf8" }).trim();
 
 describe("a normal video", () => {
   it("becomes ready, and every quality has the right size, length and cutting points", async () => {

@@ -60,25 +60,31 @@ streamvault/                      (local folder: D:\secure-video-infra)
 │   │       ├── server.ts         entry point: start, background cleanup, shutdown
 │   │       ├── app.ts            builds the Fastify app (tests use it without a port)
 │   │       ├── config.ts         the API's own settings
+│   │       ├── rate-limit.ts     how often may someone do something? (counters in Redis)
 │   │       ├── health.ts         /health/live and /health/ready
 │   │       ├── scripts/          one-off commands (setup-storage.ts, prepare-bucket.ts)
 │   │       └── modules/          one folder per feature area
 │   │           ├── videos/       routes.ts (its rules are in packages/shared)
 │   │           ├── uploads/      routes, service, repository + storage.ts (S3 calls),
 │   │           │                 parts.ts (part arithmetic), cleanup-job.ts (timer)
-│   │           ├── auth/         Module 5: users, login
-│   │           └── playback/     master playlist, progress, events, statistics
+│   │           ├── auth/         sign up, in, out + guard.ts (runs before every protected route)
+│   │           ├── access/       who may watch my video?
+│   │           └── playback/     tickets, playlists, keys, progress, events, statistics
 │   │
 │   ├── worker/                   ── PROCESSING PLANE ──
 │   │   └── src/
 │   │       ├── worker.ts         entry point: start, shutdown
 │   │       ├── handlers.ts       what to do with one job
 │   │       ├── media.ts          FFmpeg and ffprobe
+│   │       ├── encrypt.ts        locks the segments, a new key every minute
 │   │       ├── loops.ts          outbox relay, recovery, housekeeping
 │   │       ├── queues.ts         the BullMQ queues
 │   │       └── jobs-cli.ts       look at failed jobs, retry them
 │   └── web/                      ── REACT FRONT END ── (Vite)
-│       ├── src/watch/            the player page
+│       ├── src/App.tsx           signed in? then which page?
+│       ├── src/http.ts           every call to our API goes through here
+│       ├── src/account/          sign in, create an account
+│       ├── src/watch/            the player page, sharing, watermark
 │       │   ├── WatchPage.tsx     what you see
 │       │   ├── usePlayer.ts      connects hls.js, <video> and the reporter
 │       │   └── reporter.ts       position + events, every 10 seconds (no React)
@@ -96,7 +102,7 @@ streamvault/                      (local folder: D:\secure-video-infra)
 │           ├── index.ts          what other packages may use (nothing else)
 │           ├── config.ts, logger.ts, clients.ts
 │           ├── db/               schema.ts (tables), index.ts (Drizzle), migrate.ts
-│           └── modules/          videos/, processing/, playback/, outbox.ts
+│           └── modules/          videos/ (+ access), auth/, devices, keys, processing/, playback/, outbox
 ├── docs/
 │   ├── decisions/                why we chose things (ADRs)
 │   ├── architecture/             diagrams + this guide
@@ -159,6 +165,7 @@ Every feature from now on follows the same steps, in this order:
 | `import { x } from "./config.js"` in a **`.ts`** file | Modern Node modules (ESM) need the extension of the **compiled** file. TypeScript maps `.js` → `.ts` automatically. |
 | No `dotenv` package | Node 22+ loads env files itself: `--env-file=../../.env` in the scripts. |
 | `npm run dev:api` from the **root** folder | npm **workspaces**: the root runs scripts inside `apps/api`. Installing: `npm install <pkg> --workspace=@streamvault/api`. |
+| No token in `localStorage` | The login is an `HttpOnly` cookie. The browser sends it by itself; our JavaScript never sees it (ADR 0005 D1). |
 | `app.register(...)` instead of `app.use(...)` | Fastify's version of Express routers/middleware ("plugins"). |
 | SQL tables instead of collections | Postgres has a fixed schema, changed only through **migrations** (versioned schema changes). |
 | Two Node processes (api + worker) | ADR 0001 D5: CPU-heavy work must not slow down the API. |
