@@ -36,6 +36,13 @@
       "when": 1797683093135,
       "tag": "0004_add_accounts_and_keys",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1798031985339,
+      "tag": "0005_add_transcripts",
+      "breakpoints": true
     }
   ]
 }

@@ -21,7 +21,7 @@ export function useUploader() {
   const [view, setView] = useState<UploadView>();
   const uploader = useRef<Uploader>(undefined);
 
-  const begin = useCallback((file: File, title: string, contentType: string, videoId?: string) => {
+  const begin = useCallback((file: File, title: string, contentType: string, videoId?: string, spokenLanguage?: "ur" | "en") => {
     let id = videoId;
     let lastDraw = 0;
     let lastState = "";
@@ -55,7 +55,7 @@ export function useUploader() {
 
     uploader.current = new Uploader({
       file,
-      details: { title, filename: file.name, contentType, sizeBytes: file.size },
+      details: { title, filename: file.name, contentType, sizeBytes: file.size, spokenLanguage },
       videoId,
       api: uploadApi,
       onChange,

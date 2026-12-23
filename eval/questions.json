@@ -1,0 +1,22 @@
+[
+  {"q": "Where are closures explained?", "topic": "closures"},
+  {"q": "How can a function keep private state without a class?", "topic": "closures"},
+  {"q": "Why does a long loop freeze clicks and rendering?", "topic": "event_loop"},
+  {"q": "When does the event loop take the next callback?", "topic": "event_loop"},
+  {"q": "What are the states of a promise?", "topic": "promises"},
+  {"q": "What happens if I don't handle a rejected promise?", "topic": "promises"},
+  {"q": "What does await do?", "topic": "promises"},
+  {"q": "Why should an effect return a cleanup function?", "topic": "use_effect"},
+  {"q": "What decides when useEffect runs again?", "topic": "use_effect"},
+  {"q": "Why do indexes make inserts slower?", "topic": "indexes"},
+  {"q": "How do I check if my query uses an index?", "topic": "indexes"},
+  {"q": "How long can versioned script files be cached?", "topic": "caching"},
+  {"q": "What status code is returned when there are too many requests?", "topic": "rate_limit"},
+  {"q": "Where should rate limit counters be stored?", "topic": "rate_limit"},
+  {"q": "پاسورڈ کو محفوظ طریقے سے کیسے سٹور کریں؟", "topic": "passwords"},
+  {"q": "How does Rust's ownership system work?", "topic": null},
+  {"q": "What is a Kubernetes pod?", "topic": null},
+  {"q": "How do I center a div with CSS grid?", "topic": null},
+  {"q": "What is the Python global interpreter lock?", "topic": null},
+  {"q": "How do GraphQL resolvers work?", "topic": null}
+]

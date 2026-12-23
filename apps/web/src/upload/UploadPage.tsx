@@ -3,6 +3,7 @@
  * Only display and clicks; the upload itself lives in uploader.ts.
  */
 import { memo, useState, type DragEvent, type FormEvent } from "react";
+import { SearchAll } from "../ai/SearchAll.js";
 import { ProcessingOf } from "./Processing.js";
 import { VideoList } from "./VideoList.js";
 import { errorText, formatBytes, formatDuration, videoType } from "./format.js";
@@ -12,6 +13,7 @@ import { useUploader, type UploadView } from "./useUploader.js";
 export function UploadPage() {
   const [file, setFile] = useState<File>();
   const [title, setTitle] = useState("");
+  const [language, setLanguage] = useState<"ur" | "en">("ur");
   const [problem, setProblem] = useState<string>();
   const [saved, setSaved] = useState(listSaved);
   const { view, begin, pause, resume, reset } = useUploader();
@@ -35,7 +37,7 @@ export function UploadPage() {
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    if (file && title.trim()) begin(file, title.trim(), videoType(file)!);
+    if (file && title.trim()) begin(file, title.trim(), videoType(file)!, undefined, language);
   }
 
   function startOver() {
@@ -62,6 +64,7 @@ export function UploadPage() {
           <DropZone onFile={choose} />
           {problem && <p className="problem" role="alert">{problem}</p>}
           {saved.length > 0 && <Unfinished uploads={saved} onFile={choose} onDiscard={discard} />}
+          <SearchAll />
           <VideoList />
         </>
       )}
@@ -72,6 +75,14 @@ export function UploadPage() {
           <label>
             Title
             <input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={200} required autoFocus />
+          </label>
+          <label>
+            Spoken language
+            <select value={language} onChange={(e) => setLanguage(e.target.value as "ur" | "en")}>
+              <option value="ur">Urdu, also mixed with English</option>
+              <option value="en">English</option>
+            </select>
+            <span className="quiet">Used for subtitles and search. You can change it later.</span>
           </label>
           <div className="actions">
             <button className="primary">Start upload</button>

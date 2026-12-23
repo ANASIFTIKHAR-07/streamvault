@@ -13,6 +13,7 @@ export type JobData = { id: string };
 const QUEUE_NAMES: Record<OutboxTopic, string> = {
   prepare: "prepare",
   transcode: "transcode",
+  transcribe: "transcribe",
   dead_letter: "dead-letter", // nothing consumes it: a person looks (jobs-cli.ts)
 };
 
@@ -26,6 +27,7 @@ export function createQueues() {
   return {
     prepare: queue("prepare"),
     transcode: queue("transcode"),
+    transcribe: queue("transcribe"),
     dead_letter: queue("dead_letter"),
   };
 }

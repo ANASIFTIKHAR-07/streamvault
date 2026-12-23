@@ -73,3 +73,54 @@ export async function readStats(videoId: string, days: number): Promise<VideoSta
     );
   return row!;
 }
+
+/** What each viewer of one video did lately: the facts behind "suspicious" (Module 6). */
+export type ViewerFacts = {
+  viewerId: string;
+  sessions: number;
+  days: number;
+  watchedMs: number;
+  seeks: number;
+  errors: number;
+  /** Sessions of this viewer that ran at the same time as another of theirs. */
+  overlapping: number;
+};
+
+export async function readViewerFacts(videoId: string, days: number): Promise<ViewerFacts[]> {
+  const result = await db.execute(sql`
+    WITH recent AS (
+      SELECT * FROM playback_events
+      WHERE video_id = ${videoId} AND occurred_at > now() - make_interval(days => ${days}::int)
+    ),
+    sessions AS (
+      SELECT viewer_id, session_id, min(occurred_at) AS started, max(occurred_at) AS ended
+      FROM recent GROUP BY viewer_id, session_id
+    ),
+    overlapping AS (
+      -- Two sessions of the same viewer overlapping in time = watching in two places
+      SELECT a.viewer_id, count(DISTINCT a.session_id) AS n
+      FROM sessions a JOIN sessions b
+        ON a.viewer_id = b.viewer_id AND a.session_id <> b.session_id
+       AND a.started < b.ended AND b.started < a.ended
+      GROUP BY a.viewer_id
+    )
+    SELECT r.viewer_id,
+           count(DISTINCT r.session_id) AS sessions,
+           count(DISTINCT date_trunc('day', r.occurred_at)) AS days,
+           coalesce(sum(r.value) FILTER (WHERE r.type = 'watched'), 0) AS watched_ms,
+           count(*) FILTER (WHERE r.type = 'seek') AS seeks,
+           count(*) FILTER (WHERE r.type = 'error') AS errors,
+           coalesce(max(o.n), 0) AS overlapping
+    FROM recent r LEFT JOIN overlapping o ON o.viewer_id = r.viewer_id
+    GROUP BY r.viewer_id
+  `);
+  return (result.rows as Record<string, unknown>[]).map((row) => ({
+    viewerId: row.viewer_id as string,
+    sessions: Number(row.sessions),
+    days: Number(row.days),
+    watchedMs: Number(row.watched_ms),
+    seeks: Number(row.seeks),
+    errors: Number(row.errors),
+    overlapping: Number(row.overlapping),
+  }));
+}

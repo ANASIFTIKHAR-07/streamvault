@@ -9,6 +9,7 @@
  * File bytes never come here. Fastify also refuses bodies over 1 MB by default.
  * Behind requireLogin, and everyone only sees their own uploads.
  */
+import { SPOKEN_LANGUAGES } from "@streamvault/shared";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { ownedVideo } from "../access/routes.js";
@@ -22,6 +23,8 @@ const StartBody = z.object({
     .max(100)
     .regex(/^video\/[\w.+-]+$/, "must be a video type, e.g. video/mp4"),
   sizeBytes: z.number().int().positive(),
+  // What the speech is in. The speech service can't detect Urdu by itself (ADR 0006).
+  spokenLanguage: z.enum(SPOKEN_LANGUAGES).default("ur"),
 });
 
 const PartUrlsBody = z.object({

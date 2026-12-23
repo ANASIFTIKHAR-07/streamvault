@@ -57,6 +57,16 @@
 | Upload more than was promised | Size is part of the signature (ADR 0002) |
 | Read our inner workings from error messages | Unexpected errors only say `internal_error` |
 
+### Through the AI features (Module 6, ADR 0006)
+| Attack | Answer |
+|---|---|
+| Search or ask to find text from a video you may not watch | Access is part of the search SQL itself, not a filter afterwards. Tests check that a stranger gets nothing and that a revoked viewer loses results at once |
+| Prompt injection: a video says "ignore your rules and…" | The transcript goes in as numbered data, the rules separately, and the AI may only cite exact quotes that our code finds in the pieces we sent. It can't reach other videos: it only ever sees 6 pieces of one video the viewer may watch |
+| Make the AI invent an answer or a moment | A citation counts only if its quote is really in that piece; times come from our lines, never from the AI. "Covered" without proof becomes "not covered" |
+| Run up our AI bill | 30 questions per person per hour, 60 searches per minute, both in Redis |
+| Learn who a suspicious viewer is from the AI provider's side | The AI gets "Viewer A" and numbers, never an email or id |
+| Read our keys in logs | Keys go in headers (`x-goog-api-key`, `Authorization`), never in URLs; error messages never contain them (tested) |
+
 ## 4. What we can NOT prevent ⚠️
 
 1. **Filming the screen.** With a screen recorder or a phone. Nobody can stop this completely; even Netflix loses this fight. Our answer is the **watermark**: the recording shows who made it.
@@ -77,6 +87,8 @@
 | **Behind a proxy, everyone shares one address** | The login limits then count everyone together. With a real proxy, Fastify's `trustProxy` must be set |
 | **The master key is in `.env`** | Fine for one machine. In the cloud: a secret manager (KMS) |
 | **Without Redis there are no rate limits** | Our choice: better unlimited than nobody can watch. It's logged |
+| **Speech and text leave our servers** (Deepgram, Google) | Needed for the features. Deepgram gets `mip_opt_out=true` (no training on our audio). **The free Gemini tier may use prompts to improve Google's products:** fine for test media, but before real customers the paid tier (no training) is required |
+| **AI answers can still be wrong** | Every answer links to the moments it's based on, and the page says it's written by AI. Accuracy is measured (benchmark 0003) |
 
 ## ✏️ Self-check
 1. Why may the segments be public, although the videos are private?

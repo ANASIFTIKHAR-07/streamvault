@@ -125,11 +125,11 @@ Legend: 📄 = criterion from the artifact · ➕ = extra gate added for learnin
 ### Module 6: Applied AI (Weeks 9–10)
 **Concepts:** speech-to-text, chunking, embeddings, pgvector, hybrid search, grounding and citations
 
-- [ ] 📄 Auto-generated subtitles, plus chapters and topic extraction
-- [ ] 📄 **Timestamped search**: "where are closures explained?" jumps to the right moment
-- [ ] 📄 **Video-grounded Q&A** with timestamp citations; says "not covered" instead of making things up
-- [ ] 📄 **Suspicious playback summaries** built from Module 4 analytics
-- [ ] ➕ A ~20-question evaluation set with accuracy recorded
+- [x] 📄 Auto-generated subtitles, plus chapters and topic extraction. *Evidence 2026-12-23: a 3:48 lecture uploaded through the Docker stack got 85 subtitle lines shown under the video, and 8 chapters with topics, each starting within 1 s of the true topic start. The job ran beside the qualities; a Gemini overload postponed it once without using up an attempt.*
+- [x] 📄 **Timestamped search**: "where are closures explained?" jumps to the right moment. *Evidence: answered at 0:21 (closures start at 0:19); in the page, "explain analyze" jumps to 2:18; results across all your videos link to `/watch/<id>?t=…`. Search's first result was right for 13 of 15 questions.*
+- [x] 📄 **Video-grounded Q&A** with timestamp citations; says "not covered" instead of making things up. *Evidence: 15/15 answered at the right moment, 5/5 off-topic questions "not covered"; every citation is a quote our code found in the transcript. Tests show invented quotes and unknown pieces are thrown away.*
+- [x] 📄 **Suspicious playback summaries** built from Module 4 analytics. *Evidence: a test viewer with 36 minutes over 3 sessions, two at the same time, was flagged ("watched 9.5 times the video's length · 2 sessions ran at the same time"); the summary was written by Gemini from "Viewer A" and numbers only (a test checks no email or id is sent).*
+- [x] ➕ A ~20-question evaluation set with accuracy recorded. *Evidence: `docs/benchmarks/0003-ai-evaluation.md`, `eval/`. **20/20**; caveat: synthetic clean speech, questions written by the lecture's author.*
 
 ### Module 7: Production (Weeks 11–12)
 **Concepts:** logs, metrics, traces, load testing, bottleneck analysis, cost modeling, deployment
@@ -188,6 +188,7 @@ Changing this plan itself (adding or removing a gate, changing the stack) needs 
 | 3 | 2026-12-19 | Async processing | **5 / 5** ✅ | Outbox, one job per quality, heartbeats with claim ids, dead-letter queue. A dead worker's job restarts after about 2 minutes. |
 | 4 | 2026-12-19 | Streaming delivery | **3 / 3** ✅ | HLS segments, adaptive player, resume, playback events split by month. Segments are readable by anyone with the address until Module 5. |
 | 5 | 2026-12-19 | Security | **6 / 6** ✅ | Cookie login, access per video, signed tickets, a new key every minute, one active device, watermark, rate limits. Open before real customers: verified emails, password reset, who may sign up. |
+| 6 | 2026-12-23 | Applied AI | **5 / 5** ✅ | Deepgram + Gemini + pgvector. Subtitles, chapters, hybrid search, answers with checked quotes, viewer report. Evaluation 20/20 on synthetic speech. Open before real customers: Gemini paid tier (the free tier may use prompts), a real Urdu lecture in the evaluation. |
 
 ## 11. Change log
 
@@ -206,4 +207,6 @@ Changing this plan itself (adding or removing a gate, changing the stack) needs 
 | 2026-12-19 | One key per **minute** of video instead of one per video | A key can't be taken back, so hand out small pieces (ADR 0005 D4). |
 | 2026-12-19 | Every account can upload and watch; no creator/viewer role | Being the owner is a property of a video, not of a person. |
 | 2026-12-18 | Claude writes the code; you own the design decisions | Your choice: focus on system design and data modeling. |
+| 2026-12-23 | The owner chooses the spoken language (Urdu/mixed or English) at upload, changeable later | Speech services can't reliably detect Urdu (ADR 0006 D3). |
+| 2026-12-23 | `eval/` folder added to the repository | The evaluation must be repeatable: lecture, questions, runner and results live together. |
 | 2026-12-23 | AI providers: Deepgram Nova-3 in Urdu mode for speech, Gemini for embeddings and text | 76-second Urdu-English test: Deepgram kept English words in English letters and missed nothing; both Groq models skipped speech. Costs about $0.26 per audio hour. Not yet tested on English-only speech. |

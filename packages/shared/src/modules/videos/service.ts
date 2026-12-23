@@ -7,7 +7,7 @@
 import { canTransition } from "./state-machine.js";
 import * as repo from "./repository.js";
 import type { DbOrTx } from "../../db/index.js";
-import type { Video, VideoStatus } from "../../db/schema.js";
+import type { SpokenLanguage, Video, VideoStatus } from "../../db/schema.js";
 
 /**
  * Losing a race is NORMAL, not a crash, so we RETURN the outcome instead of
@@ -25,6 +25,7 @@ export type CreateVideoInput = {
   originalFilename: string;
   contentType: string;
   sizeBytes: number;
+  spokenLanguage?: SpokenLanguage; // what the speech is in; Urdu when not given
 };
 
 export async function createVideo(input: CreateVideoInput, executor?: DbOrTx): Promise<Video> {
@@ -32,9 +33,9 @@ export async function createVideo(input: CreateVideoInput, executor?: DbOrTx): P
   return repo.insertVideo(input, executor);
 }
 
-export async function getVideo(id: string): Promise<Video | undefined> {
+export async function getVideo(id: string, executor?: DbOrTx): Promise<Video | undefined> {
   if (!isUuid(id)) return undefined;
-  return repo.findActiveVideoById(id);
+  return repo.findActiveVideoById(id, executor);
 }
 
 /**
@@ -93,6 +94,7 @@ export {
   lockVideo,
   resetPrepareAttempts,
   saveSourceInfo,
+  setSpokenLanguage,
   type SourceInfo,
 } from "./repository.js";
 

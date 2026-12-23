@@ -6,7 +6,7 @@
  */
 import { and, eq, isNull, sql } from "drizzle-orm";
 import { db, type DbOrTx } from "../../db/index.js";
-import { videos, type NewVideo, type Video, type VideoStatus } from "../../db/schema.js";
+import { videos, type NewVideo, type SpokenLanguage, type Video, type VideoStatus } from "../../db/schema.js";
 
 export async function insertVideo(input: NewVideo, executor: DbOrTx = db): Promise<Video> {
   const [video] = await executor.insert(videos).values(input).returning();
@@ -63,6 +63,11 @@ export async function updateStatusIfCurrent(
  */
 export async function lockVideo(id: string, tx: DbOrTx): Promise<void> {
   await tx.select({ id: videos.id }).from(videos).where(eq(videos.id, id)).for("update");
+}
+
+/** The owner corrected what the video's speech is in (Module 6). */
+export async function setSpokenLanguage(id: string, spokenLanguage: SpokenLanguage, tx: DbOrTx): Promise<void> {
+  await tx.update(videos).set({ spokenLanguage, updatedAt: new Date() }).where(eq(videos.id, id));
 }
 
 /** What the file check found out about the original. */

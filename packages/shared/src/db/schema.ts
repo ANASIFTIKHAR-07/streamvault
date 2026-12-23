@@ -5,7 +5,7 @@
  * the previous migrations and writes a new SQL migration file for the difference.
  * See docs/architecture/data-model.md for the full plan and the reasoning.
  */
-import { sql } from "drizzle-orm";
+import { sql, type SQL } from "drizzle-orm";
 import {
   bigint,
   bigserial,
@@ -21,6 +21,7 @@ import {
   timestamp,
   unique,
   uuid,
+  vector,
 } from "drizzle-orm/pg-core";
 
 /** The only values `videos.status` may ever hold. The DATABASE rejects anything else. */
@@ -34,10 +35,19 @@ export const VIDEO_STATUSES = [
 ] as const;
 export const videoStatus = pgEnum("video_status", VIDEO_STATUSES);
 
+/**
+ * What a video's speech is in (Module 6). The owner chooses at upload: the speech
+ * provider can't detect Urdu by itself. "ur" also covers Urdu mixed with English.
+ */
+export const SPOKEN_LANGUAGES = ["ur", "en"] as const;
+export type SpokenLanguage = (typeof SPOKEN_LANGUAGES)[number];
+
 /** Shorthand for "timestamp with time zone, defaults to now". */
 const timestamptz = (name: string) => timestamp(name, { withTimezone: true, mode: "date" });
 
 const bytea = customType<{ data: Buffer }>({ dataType: () => "bytea" });
+/** Written by Postgres only (a generated column), so the app never sends a value. */
+const tsvector = customType<{ data: string }>({ dataType: () => "tsvector" });
 
 /** One row per account (Module 5). */
 export const users = pgTable(
@@ -120,6 +130,7 @@ export const videos = pgTable(
     height: integer("height"),
     // File checks started since the upload; stops a file that crashes every worker
     prepareAttempts: integer("prepare_attempts").notNull().default(0),
+    spokenLanguage: text("spoken_language").$type<SpokenLanguage>().notNull().default("ur"),
 
     createdAt: timestamptz("created_at").notNull().defaultNow(),
     updatedAt: timestamptz("updated_at").notNull().defaultNow(),
@@ -127,6 +138,7 @@ export const videos = pgTable(
   },
   (table) => [
     check("videos_size_bytes_positive", sql`${table.sizeBytes} > 0`),
+    check("videos_spoken_language", sql`${table.spokenLanguage} IN ('ur', 'en')`),
     index("videos_owner_idx").on(table.ownerId, table.createdAt), // "my videos, newest first"
     // Partial index: only non-deleted rows, for "which videos are in status X?" (data-model.md D7)
     index("videos_status_active_idx").on(table.status).where(sql`${table.deletedAt} IS NULL`),
@@ -288,6 +300,135 @@ export const renditions = pgTable(
   ],
 );
 
+// ── Module 6: what is SAID in a video ─────────────────────────────────────────────
+
+/** Length of an embedding: 768 numbers. Changing it means re-embedding every chunk. */
+export const EMBEDDING_DIMENSIONS = 768;
+
+/**
+ * Turning a video's speech into text, as ONE job (Module 6). videos 1 : 1 transcripts.
+ *
+ * Same rules as a rendition: claimed by one worker, heartbeats, retries counted here.
+ * It runs next to the renditions and never holds up watching; if it fails, the video
+ * plays without subtitles and search.
+ */
+export const transcripts = pgTable(
+  "transcripts",
+  {
+    videoId: uuid("video_id")
+      .primaryKey()
+      .references(() => videos.id, { onDelete: "cascade" }),
+    language: text("language").$type<SpokenLanguage>().notNull(),
+    status: renditionStatus("status").notNull().default("pending"), // same four states
+    // Where it is: transcribing → indexing → chapters. Shown to the owner.
+    stage: text("stage").$type<TranscriptStage>(),
+    attempts: integer("attempts").notNull().default(0),
+    claimId: uuid("claim_id"),
+    heartbeatAt: timestamptz("heartbeat_at"),
+    provider: text("provider"), // "deepgram/nova-3": which model wrote this text
+    wordCount: integer("word_count"),
+    error: text("error"),
+    createdAt: timestamptz("created_at").notNull().defaultNow(),
+    startedAt: timestamptz("started_at"),
+    finishedAt: timestamptz("finished_at"),
+  },
+  (table) => [
+    check("transcripts_language", sql`${table.language} IN ('ur', 'en')`),
+    check(
+      "transcripts_claimed_while_processing",
+      sql`(${table.status} = 'processing') = (${table.claimId} IS NOT NULL AND ${table.heartbeatAt} IS NOT NULL)`,
+    ),
+    index("transcripts_heartbeat_idx")
+      .on(table.heartbeatAt)
+      .where(sql`${table.status} = 'processing'`),
+    index("transcripts_pending_idx")
+      .on(table.createdAt)
+      .where(sql`${table.status} = 'pending'`),
+  ],
+);
+
+/**
+ * Subtitles: 2 to 7 seconds of speech per row. videos 1 : N transcript_lines.
+ * The SMALLEST shape of the transcript; the other two point at these by number.
+ */
+export const transcriptLines = pgTable(
+  "transcript_lines",
+  {
+    videoId: uuid("video_id")
+      .notNull()
+      .references(() => videos.id, { onDelete: "cascade" }),
+    lineNo: integer("line_no").notNull(), // 0, 1, 2 ... in order of time
+    startMs: integer("start_ms").notNull(),
+    endMs: integer("end_ms").notNull(),
+    text: text("text").notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.videoId, table.lineNo] }),
+    check("transcript_lines_times", sql`${table.startMs} >= 0 AND ${table.endMs} >= ${table.startMs}`),
+  ],
+);
+
+/**
+ * Search: about 45 seconds of speech per row. videos 1 : N transcript_chunks.
+ *
+ * Each chunk is searchable two ways: by WORDS (`search_words`, made by Postgres) and by
+ * MEANING (`embedding`, made by the AI). It knows which lines it covers, so every result
+ * can name its exact moment.
+ */
+export const transcriptChunks = pgTable(
+  "transcript_chunks",
+  {
+    videoId: uuid("video_id")
+      .notNull()
+      .references(() => videos.id, { onDelete: "cascade" }),
+    chunkNo: integer("chunk_no").notNull(),
+    firstLine: integer("first_line").notNull(),
+    lastLine: integer("last_line").notNull(),
+    startMs: integer("start_ms").notNull(),
+    endMs: integer("end_ms").notNull(),
+    language: text("language").$type<SpokenLanguage>().notNull(),
+    text: text("text").notNull(),
+    // Postgres keeps this up to date itself. English words are reduced to their stem
+    // ("running" → "run"); Postgres has no such rules for Urdu, so there it's exact words.
+    searchWords: tsvector("search_words").generatedAlwaysAs(
+      (): SQL =>
+        sql`to_tsvector(CASE WHEN ${transcriptChunks.language} = 'en' THEN 'english'::regconfig ELSE 'simple'::regconfig END, ${transcriptChunks.text})`,
+    ),
+    embedding: vector("embedding", { dimensions: EMBEDDING_DIMENSIONS }).notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.videoId, table.chunkNo] }),
+    check("transcript_chunks_lines", sql`${table.lastLine} >= ${table.firstLine}`),
+    index("transcript_chunks_words_idx").using("gin", table.searchWords),
+    // HNSW: a map of "who is close to whom", so finding the nearest of a million
+    // vectors doesn't mean measuring all of them.
+    index("transcript_chunks_embedding_idx").using("hnsw", table.embedding.op("vector_cosine_ops")),
+  ],
+);
+
+/** Sections of a video, written by the AI. videos 1 : N chapters. */
+export const chapters = pgTable(
+  "chapters",
+  {
+    videoId: uuid("video_id")
+      .notNull()
+      .references(() => videos.id, { onDelete: "cascade" }),
+    chapterNo: integer("chapter_no").notNull(),
+    startMs: integer("start_ms").notNull(), // taken from a real line, never from the AI
+    endMs: integer("end_ms").notNull(),
+    title: text("title").notNull(),
+    summary: text("summary").notNull(),
+    topics: text("topics").array().notNull().default(sql`'{}'::text[]`),
+  },
+  (table) => [
+    primaryKey({ columns: [table.videoId, table.chapterNo] }),
+    check("chapters_times", sql`${table.startMs} >= 0 AND ${table.endMs} >= ${table.startMs}`),
+  ],
+);
+
+export const TRANSCRIPT_STAGES = ["transcribing", "indexing", "chapters"] as const;
+export type TranscriptStage = (typeof TRANSCRIPT_STAGES)[number];
+
 /**
  * Where is this viewer NOW? (Module 4) One row per viewer and video, overwritten.
  * Many viewers watch many videos: an N : M relationship that carries data.
@@ -385,8 +526,11 @@ export const outboxEvents = pgTable(
   ],
 );
 
-/** prepare: check a video. transcode: make one rendition. dead_letter: needs a person. */
-export type OutboxTopic = "prepare" | "transcode" | "dead_letter";
+/**
+ * prepare: check a video. transcode: make one rendition. transcribe: turn a video's
+ * speech into text, search and chapters. dead_letter: needs a person.
+ */
+export type OutboxTopic = "prepare" | "transcode" | "transcribe" | "dead_letter";
 
 export type User = typeof users.$inferSelect;
 
@@ -398,3 +542,7 @@ export type NewUploadSession = typeof uploadSessions.$inferInsert;
 export type Rendition = typeof renditions.$inferSelect;
 export type RenditionStatus = (typeof RENDITION_STATUSES)[number];
 export type VideoStatus = (typeof VIDEO_STATUSES)[number];
+export type Transcript = typeof transcripts.$inferSelect;
+export type TranscriptLine = typeof transcriptLines.$inferSelect;
+export type TranscriptChunk = typeof transcriptChunks.$inferSelect;
+export type Chapter = typeof chapters.$inferSelect;

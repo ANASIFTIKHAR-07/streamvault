@@ -9,6 +9,7 @@ export type NewUpload = {
   filename: string;
   contentType: string;
   sizeBytes: number;
+  spokenLanguage?: "ur" | "en";
 };
 
 /** The uploader only knows this interface, so tests can replace the network. */

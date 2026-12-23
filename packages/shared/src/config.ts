@@ -49,6 +49,12 @@ const env = loadEnv(
     KEY_ENCRYPTION_KEY: z
       .string()
       .refine((s) => Buffer.from(s, "base64").length === 32, "must be 32 random bytes in base64"),
+
+    // Module 6. Optional: without a key, everything else works and the AI features
+    // report "not configured".
+    GEMINI_API_KEY: z.string().min(1).optional(),
+    GEMINI_EMBEDDING_MODEL: z.string().min(1).default("gemini-embedding-2"),
+    GEMINI_TEXT_MODEL: z.string().min(1).default("gemini-3.5-flash-lite"),
   }),
 );
 
@@ -71,4 +77,9 @@ export const baseConfig = {
     secretAccessKey: env.S3_SECRET_KEY,
   },
   keyEncryptionKey: Buffer.from(env.KEY_ENCRYPTION_KEY, "base64"),
+  gemini: {
+    apiKey: env.GEMINI_API_KEY,
+    embeddingModel: env.GEMINI_EMBEDDING_MODEL,
+    textModel: env.GEMINI_TEXT_MODEL,
+  },
 } as const;

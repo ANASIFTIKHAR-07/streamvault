@@ -336,6 +336,63 @@ What to notice:
 
 New on `videos` (Module 3): `duration_ms`, `width`, `height` (found by the file check) and `prepare_attempts`.
 
+### What is said in a video (Module 6, ADR 0006)
+
+```sql
+CREATE EXTENSION vector;                      -- pgvector: vectors and their indexes
+
+CREATE TABLE transcripts (                    -- the job: one per video, beside its renditions
+  video_id     uuid PRIMARY KEY REFERENCES videos(id) ON DELETE CASCADE,
+  language     text NOT NULL CHECK (language IN ('ur','en')),   -- chosen by the owner
+  status       rendition_status NOT NULL DEFAULT 'pending',
+  stage        text,                          -- transcribing | indexing | chapters
+  attempts     integer NOT NULL DEFAULT 0,
+  claim_id     uuid, heartbeat_at timestamptz, -- the same claim rules as renditions
+  provider     text, word_count integer, error text,
+  created_at   timestamptz NOT NULL DEFAULT now(), started_at timestamptz, finished_at timestamptz
+);
+
+CREATE TABLE transcript_lines (               -- subtitles: 2–7 seconds each
+  video_id  uuid    NOT NULL REFERENCES videos(id) ON DELETE CASCADE,
+  line_no   integer NOT NULL,
+  start_ms  integer NOT NULL, end_ms integer NOT NULL CHECK (end_ms >= start_ms),
+  text      text    NOT NULL,
+  PRIMARY KEY (video_id, line_no)
+);
+
+CREATE TABLE transcript_chunks (              -- search: ~45 seconds each
+  video_id      uuid    NOT NULL REFERENCES videos(id) ON DELETE CASCADE,
+  chunk_no      integer NOT NULL,
+  first_line    integer NOT NULL, last_line integer NOT NULL,   -- which lines it holds
+  start_ms      integer NOT NULL, end_ms integer NOT NULL,
+  language      text    NOT NULL,
+  text          text    NOT NULL,
+  search_words  tsvector GENERATED ALWAYS AS (to_tsvector(
+                  CASE WHEN language = 'en' THEN 'english'::regconfig ELSE 'simple'::regconfig END, text)) STORED,
+  embedding     vector(768) NOT NULL,         -- its meaning, as 768 numbers (length 1)
+  PRIMARY KEY (video_id, chunk_no)
+);
+CREATE INDEX ON transcript_chunks USING gin (search_words);
+CREATE INDEX ON transcript_chunks USING hnsw (embedding vector_cosine_ops);
+
+CREATE TABLE chapters (
+  video_id    uuid    NOT NULL REFERENCES videos(id) ON DELETE CASCADE,
+  chapter_no  integer NOT NULL,
+  start_ms    integer NOT NULL, end_ms integer NOT NULL,
+  title       text NOT NULL, summary text NOT NULL,
+  topics      text[] NOT NULL DEFAULT '{}',
+  PRIMARY KEY (video_id, chapter_no)
+);
+```
+Plus `videos.spoken_language` (default `'ur'`).
+
+What to notice:
+- **Two sizes of the same text, because two readers need different things.** Subtitles need short lines; search needs pieces long enough to carry meaning. Chunks point at their lines (`first_line`, `last_line`), so a quote found in a chunk leads to an exact second.
+- **A generated column** keeps `search_words` in step with `text` without any code: Postgres computes it on every insert. The dictionary depends on the language, because "rendering" should match "render" in English, while Urdu has no dictionary and is matched word for word.
+- **Two indexes, two kinds of search:** GIN finds rows containing given words; HNSW finds the nearest vectors without comparing against every row. Both live next to the access tables, so one SQL query checks access and searches.
+- **What is NOT in Postgres:** Deepgram's raw answer (every word with its time). It's in storage, one file per piece of audio, so it can be rebuilt into lines and chunks without paying again.
+- **The job is a table row like a rendition,** so it reuses everything Module 3 built: claims, heartbeats, recovery, retries, the outbox.
+
 ## 5. How this schema scales
 
 Scalable means: **more load is handled by adding machines, not by redesigning tables.** These are the choices that make it possible:
@@ -363,6 +420,7 @@ Scalable means: **more load is handled by adding machines, not by redesigning ta
 | 2 ✅ | `upload_sessions`; `expired` status |
 | 3 ✅ | `renditions`, `outbox_events`; file facts on `videos` |
 | 4 ✅ | `watch_progress`, `playback_events` (by month); output facts on `renditions` |
+| 6 ✅ | `transcripts`, `transcript_lines`, `transcript_chunks`, `chapters`; `videos.spoken_language` |
 | 5 ✅ | `users`, `login_sessions`, `video_access`, `active_devices`, `video_keys`; `videos.owner_id` |
 | 6 | `transcript_segments`, `chapters` |
 

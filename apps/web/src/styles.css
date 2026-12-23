@@ -202,3 +202,24 @@ select {
 @media (prefers-reduced-motion: reduce) {
   .bar div { transition: none; }
 }
+
+/* ── Module 6: subtitles, chapters, search, questions ─────────────────────────── */
+form.inline { display: flex; gap: 0.75rem; }
+form.inline input { flex: 1; min-width: 0; }
+.inline-label { display: flex; align-items: center; gap: 0.5rem; font-weight: 600; }
+button.time {
+  font-variant-numeric: tabular-nums; padding: 0.25rem 0.625rem; min-width: 4.25rem;
+  align-self: start; justify-content: center;
+}
+.chapters ol, .hits, .flagged { list-style: none; display: grid; gap: 0.75rem; }
+.chapters li, .hits li { display: grid; grid-template-columns: auto 1fr; gap: 0.75rem; align-items: start; }
+.hits li > a { font-variant-numeric: tabular-nums; min-width: 3.5rem; }
+.chapters li div { display: grid; gap: 0.25rem; }
+.topics { display: flex; flex-wrap: wrap; gap: 0.375rem; }
+.topics span { font-size: 0.8125rem; border: 1px solid var(--line); border-radius: 999px; padding: 0.0625rem 0.5rem; color: var(--quiet); }
+.answer { display: grid; gap: 0.75rem; border-left: 3px solid var(--accent); padding-left: 1rem; }
+.flagged li { display: grid; gap: 0.125rem; }
+.owner-transcript { gap: 0.75rem; }
+/* Subtitles: readable on bright and dark pictures */
+video::cue { background: rgba(0, 0, 0, 0.75); color: #fff; font-size: 1.05em; }
+@media (max-width: 34rem) { form.inline { flex-direction: column; } }

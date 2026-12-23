@@ -32,3 +32,6 @@ Thumbs.db
 /*.mp3
 /*.wav
 /*.mp4
+
+# Evaluation audio is generated (eval/make-lecture.ps1), not stored
+/eval/*.wav

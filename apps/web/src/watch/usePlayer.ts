@@ -40,6 +40,8 @@ export function usePlayer(
   videoRef: RefObject<HTMLVideoElement | null>,
   videoId: string,
   durationMs: number | null,
+  /** From a search result or a citation (?t=...): start there instead of where you left off. */
+  startAtMs?: number,
 ) {
   const [view, setView] = useState<PlayerView>(EMPTY);
   const hlsRef = useRef<Hls>(undefined);
@@ -154,20 +156,20 @@ export function usePlayer(
           signal.throwIfAborted();
         }
       }
-      const resumedAtMs = resumeAt(await getPosition(videoId, signal), durationMs);
+      const startMs = startAtMs ?? resumeAt(await getPosition(videoId, signal), durationMs);
       if (signal.aborted) return;
-      update({ resumedAtMs });
+      update({ resumedAtMs: startAtMs === undefined ? startMs : 0 });
 
       if (!Hls.isSupported()) {
         if (!video.canPlayType("application/vnd.apple.mpegurl")) {
           return update({ problem: "This browser can't play this video. Please try another one." });
         }
-        video.src = `${masterUrl(videoId)}#t=${resumedAtMs / 1000}`;
+        video.src = `${masterUrl(videoId)}#t=${startMs / 1000}`;
         return;
       }
 
       const hls = new Hls({
-        startPosition: resumedAtMs / 1000,
+        startPosition: startMs / 1000,
         capLevelToPlayerSize: true, // 1080p in a small window only costs data
         // Never more than 30s ahead. hls.js limits the buffer by SIZE, so in 240p it would
         // collect minutes, and after a slow moment you'd be stuck with all of them.
@@ -251,7 +253,7 @@ export function usePlayer(
       hlsRef.current?.destroy();
       hlsRef.current = undefined;
     };
-  }, [videoRef, videoId, durationMs, attempt]);
+  }, [videoRef, videoId, durationMs, startAtMs, attempt]);
 
   const choose = useCallback((level: number) => {
     const hls = hlsRef.current;

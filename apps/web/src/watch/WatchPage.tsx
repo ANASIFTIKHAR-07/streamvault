@@ -1,5 +1,7 @@
 /** WatchPage.tsx: the player, and for the owner also sharing and statistics. */
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { subtitlesUrl } from "../ai/api.js";
+import { Transcript } from "../ai/Transcript.js";
 import { Processing, useVideoStatus } from "../upload/Processing.js";
 import type { Account } from "../account/api.js";
 import { getStats, type Stats } from "./api.js";
@@ -7,8 +9,23 @@ import { Sharing } from "./Sharing.js";
 import { Watermark } from "./Watermark.js";
 import { AUTO, usePlayer } from "./usePlayer.js";
 
+// A search result or citation links to /watch/<id>?t=<seconds>
+const startAt = Number(new URLSearchParams(location.search).get("t"));
+const START_AT_MS = Number.isFinite(startAt) && startAt > 0 ? startAt * 1000 : undefined;
+
 export default function WatchPage({ videoId, account }: { videoId: string; account: Account }) {
   const video = useVideoStatus(videoId);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  // Changes when subtitles appear, so the browser loads the new file.
+  const [subtitlesVersion, setSubtitlesVersion] = useState(0);
+  const onSubtitles = useCallback(() => setSubtitlesVersion((n) => n + 1), []);
+  const seek = useCallback((ms: number) => {
+    const v = videoRef.current;
+    if (!v) return;
+    v.currentTime = ms / 1000;
+    void v.play().catch(() => {}); // the browser may require a click first
+    v.scrollIntoView({ behavior: "smooth", block: "center" });
+  }, []);
   return (
     <main className="watch">
       <header>
@@ -26,7 +43,16 @@ export default function WatchPage({ videoId, account }: { videoId: string; accou
       {video && video !== "missing" && (
         <>
           {video.status === "ready" && (
-            <Player videoId={videoId} durationMs={video.durationMs} account={account} />
+            <Player
+              videoId={videoId}
+              durationMs={video.durationMs}
+              account={account}
+              videoRef={videoRef}
+              subtitlesVersion={subtitlesVersion}
+            />
+          )}
+          {video.status === "ready" && (
+            <Transcript videoId={videoId} owner={video.role === "owner"} seek={seek} onReady={onSubtitles} />
           )}
           {video.status !== "ready" && <Processing video={video} />}
           {video.role === "owner" && <Sharing videoId={videoId} />}
@@ -42,14 +68,15 @@ const BLOCKED: Record<string, string> = {
   not_found: "You no longer have access to this video.",
 };
 
-function Player({ videoId, durationMs, account }: {
+function Player({ videoId, durationMs, account, videoRef: ref, subtitlesVersion }: {
   videoId: string;
   durationMs: number | null;
   account: Account;
+  videoRef: React.RefObject<HTMLVideoElement | null>;
+  subtitlesVersion: number;
 }) {
-  const ref = useRef<HTMLVideoElement>(null);
   const stage = useRef<HTMLDivElement>(null);
-  const { view, choose, retry } = usePlayer(ref, videoId, durationMs);
+  const { view, choose, retry } = usePlayer(ref, videoId, durationMs, START_AT_MS);
   const [dismissed, setDismissed] = useState(false);
 
   function restart() {
@@ -74,7 +101,16 @@ function Player({ videoId, durationMs, account }: {
           disablePictureInPicture
           playsInline
           onDoubleClick={toggleFullScreen}
-        />
+        >
+          {/* The browser shows these itself, also in our full-screen mode. Empty until ready. */}
+          <track
+            key={subtitlesVersion}
+            kind="subtitles"
+            label="Subtitles"
+            src={`${subtitlesUrl(videoId)}?v=${subtitlesVersion}`}
+            default
+          />
+        </video>
         <Watermark text={`${account.email} · ${account.id.slice(0, 8)}`} />
         {view.blocked && (
           <div className="blocked" role="alert">

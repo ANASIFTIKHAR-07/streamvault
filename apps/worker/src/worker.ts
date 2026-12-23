@@ -8,11 +8,14 @@ import { config } from "./config.js";
 import { handlePrepare, handleTranscode, ShutdownError } from "./handlers.js";
 import { startHousekeeping, startRecovery, startRelay } from "./loops.js";
 import { createQueues, type JobData } from "./queues.js";
+import { handleTranscribe } from "./transcribe.js";
 
 const shutdown = new AbortController();
 const queues = createQueues();
 
-function consume(name: string, concurrency: number, handle: typeof handleTranscode): Worker<JobData> {
+type Handler = (id: string, shutdown: AbortSignal) => Promise<void>;
+
+function consume(name: string, concurrency: number, handle: Handler): Worker<JobData> {
   const worker = new Worker<JobData>(name, (job) => handle(job.data.id, shutdown.signal), {
     prefix: config.queuePrefix,
     connection: config.redis,
@@ -30,6 +33,8 @@ const workers = [
   // Checking is quick and light, so it never has to wait behind a long transcode.
   consume("prepare", 2, handlePrepare),
   consume("transcode", config.concurrency, handleTranscode),
+  // Mostly waiting for AI services, not using the CPU, so two can run beside a transcode.
+  consume("transcribe", 2, (id, signal) => handleTranscribe(id, signal)),
 ];
 const stopLoops = [startRelay(queues), startRecovery(), startHousekeeping()];
 logger.info({ concurrency: config.concurrency }, "worker started");

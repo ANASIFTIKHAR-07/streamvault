@@ -142,6 +142,55 @@ export function parseProbe({ format, streams = [] }: ProbeOutput): MediaInfo {
   return { durationMs: seconds > 0 ? Math.round(seconds * 1000) : null, width, height };
 }
 
+// ── Sound only, for speech to text (Module 6) ───────────────────────────────────
+
+/** Does it have sound at all, and how long is it? */
+export async function probeAudio(
+  input: string,
+  signal: AbortSignal,
+): Promise<{ hasAudio: boolean; durationMs: number | null }> {
+  let json = "";
+  await run(
+    "ffprobe",
+    ["-v", "error", "-of", "json", "-show_format", "-show_streams", ...inputRules(), "-i", input],
+    { signal, silenceMs: 60_000, onStdout: (text) => (json += text) },
+  );
+  const { format, streams = [] } = JSON.parse(json) as ProbeOutput;
+  const seconds = Number(format?.duration);
+  return {
+    hasAudio: streams.some((s) => s.codec_type === "audio"),
+    durationMs: seconds > 0 ? Math.round(seconds * 1000) : null,
+  };
+}
+
+/**
+ * Cut out `fromMs`..`toMs` of the sound only, as speech-quality Opus: mono, 16 kHz (what
+ * speech models listen at anyway), about 12 MB per hour instead of gigabytes of video.
+ * "-ss" before "-i" jumps straight there instead of reading everything before it.
+ */
+export async function extractAudio(o: {
+  input: string;
+  fromMs: number;
+  toMs: number;
+  output: string;
+  signal: AbortSignal;
+}): Promise<void> {
+  await run(
+    "ffmpeg",
+    [
+      ...["-hide_banner", "-nostdin", "-v", "error", "-nostats", "-progress", "pipe:1"],
+      ...["-ss", (o.fromMs / 1000).toFixed(3)],
+      ...inputRules(),
+      ...["-i", o.input],
+      ...["-t", ((o.toMs - o.fromMs) / 1000).toFixed(3)],
+      ...["-map", "0:a:0", "-vn", "-ac", "1", "-ar", "16000"],
+      ...["-c:a", "libopus", "-b:a", "24k", "-application", "voip", "-f", "ogg", "-y", o.output],
+    ],
+    // Reading progress counts as alive, like a transcode
+    { signal: o.signal, silenceMs: 120_000, onStdout: (_text, stillAlive) => stillAlive() },
+  );
+}
+
 /** Read from storage over HTTP, so an 8 GB original never has to fit on our disk. */
 function inputRules(): string[] {
   return [

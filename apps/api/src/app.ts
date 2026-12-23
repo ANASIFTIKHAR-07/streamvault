@@ -7,6 +7,7 @@ import Fastify, { type FastifyError } from "fastify";
 import { healthRoutes } from "./health.js";
 import { logger } from "@streamvault/shared";
 import { accessRoutes } from "./modules/access/routes.js";
+import { aiRoutes } from "./modules/ai/routes.js";
 import { refuseOtherSites, requireLogin } from "./modules/auth/guard.js";
 import { authRoutes } from "./modules/auth/routes.js";
 import { videoRoutes } from "./modules/videos/routes.js";
@@ -37,6 +38,7 @@ export async function buildApp() {
     await members.register(videoRoutes);
     await members.register(accessRoutes);
     await members.register(playbackRoutes);
+    await members.register(aiRoutes);
   });
   return app;
 }

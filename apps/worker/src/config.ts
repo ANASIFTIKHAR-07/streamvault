@@ -17,6 +17,10 @@ const env = loadEnv(
       JOB_RETRY_SECONDS: z.coerce.number().positive().default(30), // then 60, 120, ...
       JOB_REDISPATCH_SECONDS: z.coerce.number().positive().default(300),
       QUEUE_PREFIX: z.string().min(1).default("svi"),
+      // Module 6: speech to text. Optional: without a key, transcripts fail with a clear
+      // reason and everything else keeps working.
+      DEEPGRAM_API_KEY: z.string().min(1).optional(),
+      DEEPGRAM_MODEL: z.string().min(1).default("nova-3"),
     })
     // One slow heartbeat must not look like a death.
     .refine((e) => e.WORKER_SILENT_SECONDS >= e.WORKER_HEARTBEAT_SECONDS * 3, {
@@ -34,5 +38,6 @@ export const config = {
   retry: { maxAttempts: env.JOB_MAX_ATTEMPTS, baseDelayMs: env.JOB_RETRY_SECONDS * 1000 },
   redispatchSeconds: env.JOB_REDISPATCH_SECONDS,
   queuePrefix: env.QUEUE_PREFIX,
+  deepgram: { apiKey: env.DEEPGRAM_API_KEY, model: env.DEEPGRAM_MODEL },
   tempDir: join(tmpdir(), "streamvault"),
 } as const;

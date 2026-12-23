@@ -20,6 +20,10 @@ export const LIMITS = {
   // Watching needs 1 key per minute, jumping around a few more. Someone who wants all
   // 120 keys of a film at once is stopped.
   key: { max: 40, seconds: 60 },
+  // Module 6: each of these asks a paid AI service
+  search: { max: 60, seconds: 60 },
+  ask: { max: 30, seconds: 3600 },
+  report: { max: 10, seconds: 3600 },
 } as const;
 
 // In one script, so a crash between the two commands can't leave a counter forever.

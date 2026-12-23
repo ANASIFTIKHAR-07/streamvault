@@ -72,3 +72,20 @@ export async function deleteFolder(folder: string, keep?: string): Promise<void>
     ContinuationToken = page.NextContinuationToken;
   } while (ContinuationToken);
 }
+
+/** Small JSON files (Module 6: the words of each piece of audio). Undefined if missing. */
+export async function readJson<T>(Key: string): Promise<T | undefined> {
+  try {
+    const file = await s3.send(new GetObjectCommand({ Bucket, Key }));
+    return JSON.parse(await file.Body!.transformToString()) as T;
+  } catch (err) {
+    if ((err as { name?: string }).name === "NoSuchKey") return undefined;
+    throw err;
+  }
+}
+
+export async function writeJson(Key: string, value: unknown): Promise<void> {
+  await s3.send(
+    new PutObjectCommand({ Bucket, Key, Body: JSON.stringify(value), ContentType: "application/json" }),
+  );
+}

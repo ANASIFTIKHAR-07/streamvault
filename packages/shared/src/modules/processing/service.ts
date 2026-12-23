@@ -26,6 +26,7 @@ import {
   type SourceInfo,
 } from "../videos/service.js";
 import { planRenditions } from "./ladder.js";
+import * as transcripts from "../transcripts/service.js";
 import * as repo from "./repository.js";
 
 export { planRenditions } from "./ladder.js";
@@ -60,6 +61,10 @@ export async function startProcessing(videoId: string, source: SourceInfo): Prom
     await repo.upsertPlan(videoId, planRenditions(source.width, source.height), tx);
     const waiting = (await repo.listByVideo(videoId, tx)).filter((r) => r.status === "pending");
     await outbox.add("transcode", waiting.map((r) => r.id), { executor: tx });
+    // Module 6: the speech is turned into text alongside the qualities. Same transaction,
+    // so a video that is being processed always has its transcript job too.
+    const video = await getVideo(videoId, tx);
+    await transcripts.create(videoId, video!.spokenLanguage, tx);
     return true;
   });
 }

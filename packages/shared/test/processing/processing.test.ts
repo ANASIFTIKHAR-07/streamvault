@@ -201,8 +201,9 @@ describe("outbox", () => {
     expect((await events("transcode")).every((e) => e.published_at === null)).toBe(true);
 
     const sent: string[] = [];
-    expect(await outbox.relay(async (m) => void sent.push(...m.map((x) => x.subjectId)))).toBe(4);
-    expect(sent).toEqual((await processing.listRenditions(id)).map((r) => r.id));
+    // 4 qualities + 1 transcript (Module 6)
+    expect(await outbox.relay(async (m) => void sent.push(...m.map((x) => x.subjectId)))).toBe(5);
+    expect(sent).toEqual([...(await processing.listRenditions(id)).map((r) => r.id), id]);
     expect(await outbox.relay(async () => {})).toBe(0);
   });
 

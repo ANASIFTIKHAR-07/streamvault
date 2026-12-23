@@ -4,7 +4,7 @@
  */
 import { readdir, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
-import { auth, logger, outbox, playback, processing } from "@streamvault/shared";
+import { auth, logger, outbox, playback, processing, transcripts } from "@streamvault/shared";
 import { config } from "./config.js";
 import { publish, type Queues } from "./queues.js";
 
@@ -49,7 +49,10 @@ export const startRelay = (queues: Queues) =>
 export const startRecovery = () =>
   startLoop("recovery", Math.min(15_000, (config.silentSeconds * 1000) / 4), async () => {
     await processing.recoverSilent(config.silentSeconds, config.retry);
-    const again = await processing.redispatchNeglected(config.redispatchSeconds);
+    await transcripts.recoverSilent(config.silentSeconds, config.retry);
+    const again =
+      (await processing.redispatchNeglected(config.redispatchSeconds)) +
+      (await transcripts.redispatchNeglected(config.redispatchSeconds));
     if (again > 0) logger.warn({ jobs: again }, "asked again for forgotten jobs");
   });
 

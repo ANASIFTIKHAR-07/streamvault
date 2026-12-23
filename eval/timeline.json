@@ -1,0 +1,52 @@
+[
+ {
+  "id": "intro",
+  "startMs": 0,
+  "endMs": 17472
+ },
+ {
+  "id": "closures",
+  "startMs": 18972,
+  "endMs": 40272
+ },
+ {
+  "id": "event_loop",
+  "startMs": 41772,
+  "endMs": 64963
+ },
+ {
+  "id": "promises",
+  "startMs": 66463,
+  "endMs": 90459
+ },
+ {
+  "id": "use_effect",
+  "startMs": 91959,
+  "endMs": 113479
+ },
+ {
+  "id": "indexes",
+  "startMs": 114979,
+  "endMs": 139950
+ },
+ {
+  "id": "caching",
+  "startMs": 141450,
+  "endMs": 164321
+ },
+ {
+  "id": "rate_limit",
+  "startMs": 165821,
+  "endMs": 188897
+ },
+ {
+  "id": "passwords",
+  "startMs": 190397,
+  "endMs": 214308
+ },
+ {
+  "id": "summary",
+  "startMs": 215808,
+  "endMs": 226580
+ }
+]

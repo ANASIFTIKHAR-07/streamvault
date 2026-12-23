@@ -69,7 +69,8 @@ streamvault/                      (local folder: D:\secure-video-infra)
 │   │           │                 parts.ts (part arithmetic), cleanup-job.ts (timer)
 │   │           ├── auth/         sign up, in, out + guard.ts (runs before every protected route)
 │   │           ├── access/       who may watch my video?
-│   │           └── playback/     tickets, playlists, keys, progress, events, statistics
+│   │           ├── playback/     tickets, playlists, keys, progress, events, statistics
+│   │           └── ai/           subtitles (vtt.ts), transcript, search, ask, viewer report
 │   │
 │   ├── worker/                   ── PROCESSING PLANE ──
 │   │   └── src/
@@ -77,6 +78,10 @@ streamvault/                      (local folder: D:\secure-video-infra)
 │   │       ├── handlers.ts       what to do with one job
 │   │       ├── media.ts          FFmpeg and ffprobe
 │   │       ├── encrypt.ts        locks the segments, a new key every minute
+│   │       ├── transcribe.ts     the speech job: audio pieces → words → lines, chunks, chapters
+│   │       ├── shapes.ts         words → pieces, lines, chunks (pure, unit tested)
+│   │       ├── deepgram.ts       speech to text (Deepgram)
+│   │       ├── chapters.ts       asks Gemini for chapters, checks its line numbers
 │   │       ├── loops.ts          outbox relay, recovery, housekeeping
 │   │       ├── queues.ts         the BullMQ queues
 │   │       └── jobs-cli.ts       look at failed jobs, retry them
@@ -84,6 +89,7 @@ streamvault/                      (local folder: D:\secure-video-infra)
 │       ├── src/App.tsx           signed in? then which page?
 │       ├── src/http.ts           every call to our API goes through here
 │       ├── src/account/          sign in, create an account
+│       ├── src/ai/               chapters, "where is it said?", questions, viewer report
 │       ├── src/watch/            the player page, sharing, watermark
 │       │   ├── WatchPage.tsx     what you see
 │       │   ├── usePlayer.ts      connects hls.js, <video> and the reporter
@@ -102,11 +108,13 @@ streamvault/                      (local folder: D:\secure-video-infra)
 │           ├── index.ts          what other packages may use (nothing else)
 │           ├── config.ts, logger.ts, clients.ts
 │           ├── db/               schema.ts (tables), index.ts (Drizzle), migrate.ts
-│           └── modules/          videos/ (+ access), auth/, devices, keys, processing/, playback/, outbox
+│           └── modules/          videos/ (+ access), auth/, devices, keys, processing/, playback/, outbox,
+│                                 transcripts/, ai/ (Gemini client, errors), search, questions, viewer-report
 ├── docs/
 │   ├── decisions/                why we chose things (ADRs)
 │   ├── architecture/             diagrams + this guide
 │   └── benchmarks/               measured numbers
+├── eval/                         the AI evaluation: lecture, 20 questions, runner, results
 └── tests/                        end-to-end tests across apps
 ```
 

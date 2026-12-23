@@ -5,7 +5,7 @@ import { getVideo } from "../videos/service.js";
 import * as repo from "./repository.js";
 
 export { listPartitions, maintainPartitions } from "./partitions.js";
-export type { VideoStats } from "./repository.js";
+export type { VideoStats, ViewerFacts } from "./repository.js";
 
 const DAY_MS = 24 * 3_600_000;
 
@@ -53,3 +53,6 @@ export const getPosition = (viewerId: string, videoId: string) =>
   repo.findProgress(viewerId, videoId);
 
 export const getStats = (videoId: string, days = 30) => repo.readStats(videoId, days);
+
+/** Per viewer of one video: sessions, watch time, jumps, overlaps (Module 6). */
+export const getViewerFacts = (videoId: string, days = 14) => repo.readViewerFacts(videoId, days);
