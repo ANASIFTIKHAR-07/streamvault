@@ -25,3 +25,10 @@ media/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Test recordings: real voices, never in git
+/*.ogg
+/*.m4a
+/*.mp3
+/*.wav
+/*.mp4

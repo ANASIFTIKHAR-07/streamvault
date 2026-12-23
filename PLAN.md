@@ -57,7 +57,7 @@ A platform where a creator uploads a large premium video once, and the system **
 | Object storage | **RustFS** locally, S3-compatible in production | Free locally, same API as S3; replaced MinIO (see Change log) |
 | Media | **FFmpeg** | Industry standard for transcoding and packaging |
 | Frontend | **React + hls.js** | Kept small on purpose |
-| AI | Speech-to-text model + embeddings + **pgvector** | Search lives in the same database |
+| AI | **Deepgram** Nova-3 (speech) + **Gemini** (`gemini-embedding-2`, `gemini-3.5-flash-lite`) + **pgvector** | Chosen by a test on real Urdu-English speech; search lives in the same database |
 | Infra | **Docker Compose** locally, CDN in Module 7 | Whole stack starts with one command |
 
 ## 5. How we work (the learning loop)
@@ -175,7 +175,9 @@ Changing this plan itself (adding or removing a gate, changing the stack) needs 
 
 | Date | Idea | Why it's tempting | Decision |
 |---|---|---|---|
-| | | | |
+| 2026-12-23 | Speaker labels ("Speaker 1, Speaker 2") from Deepgram | Useful for interviews and podcasts | After the final gate |
+| 2026-12-23 | Understanding the picture (code on screen, slides) | Some knowledge is only shown, never said | After the final gate; needs a different, costlier kind of AI |
+| 2026-12-23 | Groq Whisper as a backup speech provider | Cheaper ($0.11/h) and already has a key | Only if Deepgram becomes a problem; it skipped speech and spelled English in Urdu letters in our test |
 
 ## 10. Progress log
 
@@ -204,3 +206,4 @@ Changing this plan itself (adding or removing a gate, changing the stack) needs 
 | 2026-12-19 | One key per **minute** of video instead of one per video | A key can't be taken back, so hand out small pieces (ADR 0005 D4). |
 | 2026-12-19 | Every account can upload and watch; no creator/viewer role | Being the owner is a property of a video, not of a person. |
 | 2026-12-18 | Claude writes the code; you own the design decisions | Your choice: focus on system design and data modeling. |
+| 2026-12-23 | AI providers: Deepgram Nova-3 in Urdu mode for speech, Gemini for embeddings and text | 76-second Urdu-English test: Deepgram kept English words in English letters and missed nothing; both Groq models skipped speech. Costs about $0.26 per audio hour. Not yet tested on English-only speech. |
