@@ -2,6 +2,7 @@
 # Secure Video Infrastructure: local development stack
 #
 #   Start:   wsl docker compose up -d
+#   Open:    http://localhost:8080        (nginx: the page, /api, and storage on :8081)
 #   Status:  wsl docker compose ps
 #   Logs:    wsl docker compose logs <service>
 #   Stop:    wsl docker compose down        (data is KEPT)
@@ -23,7 +24,9 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_DB: ${POSTGRES_DB}
     ports:
-      - "${POSTGRES_PORT}:5432"            # Windows 5433 → container 5432 (5432 is your Windows Postgres)
+      # 127.0.0.1: reachable from this computer (tests, database tools), never from the network.
+      # On the server, docker-compose.prod.yml removes these ports entirely.
+      - "127.0.0.1:${POSTGRES_PORT}:5432"  # Windows 5433 → container 5432 (5432 is your Windows Postgres)
     volumes:
       - pgdata:/var/lib/postgresql/data    # named volume: data survives `down`
     healthcheck:
@@ -44,7 +47,7 @@ services:
       - --maxmemory-policy                 # when memory is full, REFUSE writes instead of
       - noeviction                         # silently deleting keys (deleted keys = lost jobs)
     ports:
-      - "${REDIS_PORT}:6379"
+      - "127.0.0.1:${REDIS_PORT}:6379"
     volumes:
       - redisdata:/data
     healthcheck:
@@ -67,8 +70,12 @@ services:
       RUSTFS_CONSOLE_ENABLE: "true"
       RUSTFS_CONSOLE_ADDRESS: ":9001"
     ports:
-      - "${S3_API_PORT}:9000"              # S3 API: what our code talks to
-      - "${S3_CONSOLE_PORT}:9001"          # web console: what you open in a browser
+      # Browsers never come here directly: they go through nginx (:8081). These ports are
+      # for code running on this computer (tests, npm run dev:api) and the web console.
+      - "127.0.0.1:${S3_API_PORT}:9000"    # S3 API
+      - "127.0.0.1:${S3_CONSOLE_PORT}:9001" # web console
+    networks:
+      default: { ipv4_address: 172.30.0.10 }   # fixed: nginx points at it (see below)
     volumes:
       - storagedata:/data
     healthcheck:
@@ -102,16 +109,17 @@ services:
       storage: { condition: service_healthy }
     restart: "no"
 
-  # ── API: the control plane ──
-  api:
+  # ── API: the control plane, TWO copies behind nginx ──
+  # They keep nothing in memory (logins and limits live in Postgres and Redis), so any
+  # copy can answer any request, and one can stop while the other carries on.
+  api-a: &api
     image: streamvault-api:dev          # same image the setup job builds
     pull_policy: never                  # it's built locally; never try to download it
-    container_name: svi-api
     env_file: .env
-    environment: *internal-addresses
-    ports:
-      # 3080 on Windows, so it doesn't clash with `npm run dev:api` on 3000
-      - "${API_DOCKER_PORT}:3000"
+    environment:
+      <<: *internal-addresses
+      # Only nginx talks to the API; believe its X-Forwarded-For only from nginx's address
+      TRUST_PROXY: ${TRUST_PROXY:-172.30.0.2}
     healthcheck:
       # The image has no curl; Node's built-in fetch does the same job.
       test: ["CMD", "node", "-e", "fetch('http://localhost:3000/health/ready').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
@@ -119,9 +127,48 @@ services:
       timeout: 5s
       retries: 5
       start_period: 10s
+    stop_grace_period: 15s              # time to finish open requests (server.ts gives itself 10 s)
     depends_on:
       setup: { condition: service_completed_successfully }   # only after migrations succeeded
       redis: { condition: service_healthy }
+    restart: unless-stopped
+
+    networks:
+      default: { ipv4_address: 172.30.0.11 }
+
+  api-b:
+    <<: *api
+    networks:
+      default: { ipv4_address: 172.30.0.12 }
+
+  # ── nginx: the only way in from outside ──
+  # Serves the built page, forwards /api to the API copies, and is the public door to
+  # storage (segments, cached; signed upload parts). docs/operations/proxy.md
+  proxy:
+    build:
+      context: .
+      dockerfile: infra/nginx/Dockerfile
+    image: streamvault-proxy:dev
+    container_name: svi-proxy
+    environment:
+      S3_BUCKET: ${S3_BUCKET}
+      STORAGE_PUBLIC_ORIGIN: ${S3_PUBLIC_ENDPOINT}
+      SEGMENT_CACHE_MAX_SIZE: ${SEGMENT_CACHE_MAX_SIZE:-15g}
+      API_RATE_PER_SECOND: ${PROXY_API_RATE_PER_SECOND:-20}
+      API_BURST: ${PROXY_API_BURST:-60}
+    networks:
+      default: { ipv4_address: 172.30.0.2 }    # the one address the API trusts
+    ports:
+      - "${PROXY_APP_PORT:-8080}:8080"         # the page and /api
+      - "${PROXY_STORAGE_PORT:-8081}:8081"     # storage, for browsers
+    volumes:
+      - proxycache:/var/cache/nginx/segments   # its own volume, so its size is easy to watch
+    ulimits:
+      nofile: 65535                            # every connection is an open file
+    depends_on:
+      api-a: { condition: service_healthy }
+      api-b: { condition: service_healthy }
+      storage: { condition: service_healthy }
     restart: unless-stopped
 
   # ── worker: the processing plane (FFmpeg) ──
@@ -140,8 +187,21 @@ services:
       redis: { condition: service_healthy }
     restart: unless-stopped
 
+# FIXED ADDRESSES for nginx's upstreams. Docker gives a restarted container a NEW address;
+# nginx kept trying the old one, and while one name didn't resolve it gave up after one
+# try (a 504 found by tests/proxy). With fixed addresses a stopped copy is simply an
+# address that doesn't answer: 1 second, then the other copy. And nginx starts even when
+# a copy is down, which it can't if it has to look a name up.
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
+          ip_range: 172.30.0.128/25   # automatic addresses from .128 up; .2–.127 are ours
+
 # Named volumes live inside the Ubuntu disk on D:\wsl\ubuntu
 volumes:
   pgdata:
   redisdata:
   storagedata:
+  proxycache:

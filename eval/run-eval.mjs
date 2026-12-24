@@ -1,7 +1,7 @@
 /**
  * run-eval.mjs: the Module 6 evaluation, through the real API, like a viewer would.
  *
- *   node eval/run-eval.mjs <videoId>        (API on http://localhost:3080, see .env)
+ *   node eval/run-eval.mjs <videoId>        (through nginx: http://localhost:8080/api)
  *
  * Signs in as an evaluation account, asks the 20 questions of questions.json and also
  * searches each one, then compares the times with timeline.json, the true start of every
@@ -13,7 +13,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 
 const here = (f) => new URL(f, import.meta.url);
-const API = process.env.EVAL_API ?? "http://localhost:3080";
+const API = process.env.EVAL_API ?? "http://localhost:8080/api";
 const TOLERANCE_MS = 30_000;
 const [videoId] = process.argv.slice(2);
 if (!videoId) throw new Error("usage: node eval/run-eval.mjs <videoId>");

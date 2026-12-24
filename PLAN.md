@@ -134,6 +134,8 @@ Legend: 📄 = criterion from the artifact · ➕ = extra gate added for learnin
 ### Module 7: Production (Weeks 11–12)
 **Concepts:** logs, metrics, traces, load testing, bottleneck analysis, cost modeling, deployment
 
+- [x] ➕ **nginx in front of everything** (ADR 0007): page, two API copies, the only public door to storage, segment cache. *Evidence 2026-12-24: `tests/proxy` 27/27 in three runs in a row, including stopping an API copy during playback (0 failed requests) and stopping storage (cached segments still play). 40 requests at once for a new segment reached storage once. The tests found a real bug first (a 504 while a restarted container changed address), fixed with fixed addresses.*
+- [ ] ➕ 📄 **Segment cache benchmark on the server**: direct storage vs cold vs warm cache vs mixed; storage requests, hit ratio, P95/P99, CPU, disk I/O, bandwidth (docs/operations/proxy.md)
 - [ ] 📄 **< 2s startup time on a CDN**, measured at p50 and p95 on a real deployment
 - [ ] 📄 Real benchmarks only: never claim scale you didn't test
 - [ ] 📄 Failure demo, final architecture diagram, all tradeoff notes, readable README
@@ -210,6 +212,7 @@ Changing this plan itself (adding or removing a gate, changing the stack) needs 
 | 2026-12-24 | Redesign before going public: landing page, library with thumbnails, watch page with side panel and our own player bar, dark and light themes | It will be shared on LinkedIn and X, where visitors decide in seconds. Done before Module 7's deployment. |
 | 2026-12-24 | "Try the demo" creates a 24-hour guest account; operators mark showcase videos that every signed-in account may watch | Keeps every Module 5 rule working (one device, watermark, per-person limits) with no exceptions. Guests can't upload; 5 guests per address per hour, 10 questions per guest per hour, 500 questions per day for the whole site. |
 | 2026-12-24 | No "How it's built" page in the app; architecture, decisions and benchmarks go in the README | Your choice: the README is where engineers look, and accurate numbers matter more than a page about them. |
+| 2026-12-24 | nginx in front of everything before deploying: the page, two API copies, and the only public way to storage, with a segment cache (ADR 0007) | Your request. One door to protect and to put HTTPS on; the API proven stateless by stopping a copy mid-playback; `proxy_cache_lock` turns many viewers asking for one segment into one storage request. A ChatGPT review was weighed: adopted the cache-status header and soft cache limit; corrected two assumptions (free nginx has only passive health checks; the browser never starts or finishes uploads, so the public storage door is narrower). Latency, CPU and bandwidth comparisons run on the server, not the laptop. |
 | 2026-12-23 | The owner chooses the spoken language (Urdu/mixed or English) at upload, changeable later | Speech services can't reliably detect Urdu (ADR 0006 D3). |
 | 2026-12-23 | `eval/` folder added to the repository | The evaluation must be repeatable: lecture, questions, runner and results live together. |
 | 2026-12-23 | AI providers: Deepgram Nova-3 in Urdu mode for speech, Gemini for embeddings and text | 76-second Urdu-English test: Deepgram kept English words in English letters and missed nothing; both Groq models skipped speech. Costs about $0.26 per audio hour. Not yet tested on English-only speech. |

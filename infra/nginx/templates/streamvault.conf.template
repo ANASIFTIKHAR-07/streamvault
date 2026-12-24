@@ -1,0 +1,197 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# StreamVault behind nginx. ${NAME} is filled in from the environment when the container
+# starts (defaults: infra/nginx/Dockerfile). $name without braces is an nginx variable.
+#
+#   APP site      the page, and /api/ → two API copies
+#   STORAGE site  the only public way to storage: read segments, send signed upload parts
+#
+# Why each choice: docs/decisions/0007-reverse-proxy.md
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Fixed addresses (docker-compose.yml), not names: Docker gives a restarted container a
+# new address, and looking names up again left nginx trying a dead one (ADR 0007).
+upstream api {
+  zone api 64k;                       # failure counts shared by all nginx workers
+  # Free nginx has no active health checks (pinging /health is NGINX Plus). Instead,
+  # PASSIVE ones: after max_fails failed tries, nginx leaves that copy alone for fail_timeout.
+  server ${API_A_ADDRESS} max_fails=${API_MAX_FAILS} fail_timeout=${API_FAIL_TIMEOUT};
+  server ${API_B_ADDRESS} max_fails=${API_MAX_FAILS} fail_timeout=${API_FAIL_TIMEOUT};
+  keepalive 32;                       # reuse connections instead of a new one per request
+}
+
+upstream storage {
+  zone storage 64k;
+  server ${STORAGE_ADDRESS};
+  keepalive 32;
+}
+
+# Segments: encrypted, never changed once written. Kept on disk up to max_size, which the
+# cache manager trims toward in the background; it is a target, not a hard disk quota.
+proxy_cache_path /var/cache/nginx/segments levels=1:2 keys_zone=segments:${SEGMENT_CACHE_KEYS}
+                 max_size=${SEGMENT_CACHE_MAX_SIZE} inactive=${SEGMENT_CACHE_INACTIVE} use_temp_path=off;
+
+# A first, coarse limit per address. The exact per-account limits stay in the API (Redis).
+limit_req_zone $binary_remote_addr zone=api_per_address:10m rate=${API_RATE_PER_SECOND}r/s;
+
+# One line per request, as JSON. $uri, not $request_uri: the query holds upload
+# signatures and playback tickets, which don't belong in logs.
+log_format main escape=json '{"time":"$time_iso8601","request_id":"$request_id","address":"$remote_addr",'
+  '"host":"$host","method":"$request_method","uri":"$uri","status":$status,"bytes":$body_bytes_sent,'
+  '"seconds":$request_time,"upstream":"$upstream_addr","upstream_seconds":"$upstream_response_time",'
+  '"cache":"$upstream_cache_status"}';
+access_log /dev/stdout main;
+
+# Compress text. Not video: it's compressed already, and encrypted segments don't shrink.
+gzip on;
+gzip_comp_level 5;
+gzip_min_length 1024;
+gzip_types text/css application/javascript application/json text/vtt application/vnd.apple.mpegurl image/svg+xml;
+
+# An API response with no Cache-Control of its own must never be kept by anyone in between
+map $upstream_http_cache_control $api_cache_control {
+  ""      "no-store";
+  default $upstream_http_cache_control;
+}
+
+# Upload parts: only a PUT that carries an upload id, a part number and a signature.
+# Storage checks the signature itself; this keeps the rest of the S3 API off the internet.
+map $args $signed_part {
+  "~^(?=.*(?:^|&)uploadId=[^&]+)(?=.*(?:^|&)partNumber=[0-9]+)(?=.*(?:^|&)X-Amz-Signature=[0-9a-f]+)" 1;
+  default 0;
+}
+# OPTIONS is the browser asking "may this page upload here?" before the PUT, same address.
+map "$request_method:$signed_part" $upload_allowed {
+  "PUT:1"     1;
+  "OPTIONS:1" 1;
+  default     0;
+}
+
+# ── The page and the API ───────────────────────────────────────────────────────
+server {
+  listen ${APP_LISTEN} default_server;
+  server_name ${APP_HOST};
+
+  root /usr/share/nginx/html;
+
+  location /api/ {
+    limit_req zone=api_per_address burst=${API_BURST} nodelay;
+    limit_req_status 429;
+    client_max_body_size 1m;          # the API takes small JSON, never files
+
+    proxy_pass http://api/;           # the trailing / removes "/api" from the path
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_set_header Host $host;
+    # nginx is the edge: REPLACE whatever the visitor sent, so nobody can fake an address
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Request-Id $request_id;
+
+    # A stopped container's address doesn't refuse, it just never answers: fail fast.
+    # A live copy on Docker's network accepts in about a millisecond.
+    proxy_connect_timeout ${API_CONNECT_TIMEOUT};
+    proxy_read_timeout ${API_READ_TIMEOUT};
+    # Try the other copies when one is down (0 = every copy, once). nginx never repeats a
+    # POST or PUT on its own (it can't know if the first one already happened): exactly right.
+    proxy_next_upstream error timeout http_502 http_503;
+    proxy_next_upstream_tries 0;
+
+    proxy_hide_header Cache-Control;
+    add_header Cache-Control $api_cache_control always;
+    add_header X-Request-Id $request_id always;
+    include /etc/nginx/generated/headers.conf;
+  }
+
+  # Built files have a content hash in their names: a new version has a new name
+  location /assets/ {
+    try_files $uri =404;
+    add_header Cache-Control "public, max-age=31536000, immutable" always;
+    include /etc/nginx/generated/headers.conf;
+  }
+
+  # Everything else is the page, which finds its own route (/watch/<id>, /signin)
+  location / {
+    try_files $uri /index.html;
+    add_header Cache-Control "no-cache" always;   # always ask, so a deploy shows at once
+    include /etc/nginx/generated/headers.conf;
+    include /etc/nginx/generated/page-policy.conf;
+  }
+}
+
+# ── Storage: the only public door to it ────────────────────────────────────────
+server {
+  listen ${STORAGE_LISTEN};
+  server_name ${STORAGE_HOST};
+
+  # Segments: /<bucket>/videos/<video>/hls/<quality>/<output>/seg_00000.ts
+  # <output> is new for every processing run, so the address names exact bytes forever.
+  location ~ "^/${S3_BUCKET}/videos/[^/]+/hls/[^/]+/[^/]+/seg_[0-9]+\.ts$" {
+    limit_except GET HEAD { deny all; }
+
+    proxy_pass http://storage;
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_set_header Host $http_host;
+    proxy_connect_timeout 2s;         # storage down: fail fast (or serve a cached copy)
+    proxy_read_timeout 30s;
+    # Anonymous and identical for everyone: nothing personal goes to storage or the cache
+    proxy_set_header Authorization "";
+    proxy_set_header Cookie "";
+    proxy_set_header Origin "";
+    proxy_set_header Range "";        # fetch whole files; ranges are served from the cache
+
+    proxy_cache segments;
+    proxy_cache_key $uri;             # the path holds video, quality and output version
+    proxy_cache_valid 200 ${SEGMENT_CACHE_VALID};
+    proxy_cache_valid 403 404 10s;    # don't let a scan for missing files hammer storage
+    # 1,000 viewers asking for the same new segment: ONE request goes to storage, the
+    # others wait for its copy (up to lock_timeout, then they go themselves, uncached).
+    proxy_cache_lock on;
+    proxy_cache_lock_timeout ${SEGMENT_CACHE_LOCK_TIMEOUT};
+    proxy_cache_lock_age ${SEGMENT_CACHE_LOCK_TIMEOUT};
+    # Storage down? A segment can't go stale (it never changes), so serve what we have.
+    proxy_cache_use_stale error timeout updating http_500 http_502 http_503 http_504;
+    proxy_ignore_headers Set-Cookie Expires;
+    proxy_force_ranges on;
+
+    proxy_hide_header Access-Control-Allow-Origin;
+    proxy_hide_header Vary;
+    proxy_hide_header Set-Cookie;
+    proxy_hide_header Cache-Control;  # ours below, said once
+    # Public on purpose: encrypted, useless without a key from the API (see the threat model)
+    add_header Access-Control-Allow-Origin "*" always;
+    add_header Cache-Control "public, max-age=31536000, immutable" always;
+    add_header X-Cache-Status $upstream_cache_status always;   # HIT, MISS, STALE: for benchmarks
+    add_header Access-Control-Expose-Headers "X-Cache-Status" always;
+    add_header X-Content-Type-Options "nosniff" always;
+  }
+
+  # The original of a video, during upload: only signed parts (see $upload_allowed)
+  location ~ "^/${S3_BUCKET}/videos/[^/]+/original$" {
+    if ($upload_allowed = 0) { return 403; }
+
+    client_max_body_size ${UPLOAD_BODY_MAX};
+    proxy_request_buffering off;      # pass the part on as it arrives, never to nginx's disk
+    proxy_pass http://storage;        # no path here: the address goes on exactly as sent,
+                                      # which the signature (Signature V4) depends on
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_set_header Host $http_host; # the host name is part of the signature
+    proxy_connect_timeout 2s;
+    proxy_read_timeout 120s;
+    proxy_send_timeout 120s;
+  }
+
+  # Everything else in the S3 API (listing, reading originals and playlists, deleting,
+  # starting or finishing uploads): not from the internet. The API does those inside.
+  location / {
+    return 403;
+  }
+}
+
+# Health check for Docker only, never published
+server {
+  listen 127.0.0.1:8090;
+  access_log off;
+  location / { return 200 "ok\n"; }
+}

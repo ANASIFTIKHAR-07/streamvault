@@ -5,7 +5,7 @@
  */
 import { readFileSync } from "node:fs";
 
-const API = process.env.EVAL_API ?? "http://localhost:3080";
+const API = process.env.EVAL_API ?? "http://localhost:8080/api";
 const { EVAL_EMAIL: email, EVAL_PASSWORD: password } = process.env;
 const json = (body) => ({ method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 

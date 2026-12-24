@@ -1,0 +1,7 @@
+# The page's Content Security Policy: where it may load things from. A script injected
+# into the page can't send anything to an address not listed here.
+#   'unsafe-inline' for styles only: React writes style="" attributes (player bar widths)
+#   blob: for media and workers: hls.js builds the video stream and its worker in memory
+#   connect-src: our API (self) and storage (uploads, segments), plus a CDN later
+add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; media-src 'self' blob:; worker-src 'self' blob:; connect-src 'self' ${STORAGE_PUBLIC_ORIGIN} ${CSP_EXTRA_CONNECT}; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'" always;
+add_header Cross-Origin-Opener-Policy "same-origin" always;

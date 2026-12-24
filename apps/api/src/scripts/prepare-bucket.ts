@@ -34,7 +34,7 @@ async function allowWebPage(): Promise<void> {
       CORSConfiguration: {
         CORSRules: [
           {
-            AllowedOrigins: [config.web.origin],
+            AllowedOrigins: [...config.web.origins],
             AllowedMethods: ["PUT", "GET"],
             AllowedHeaders: ["*"],
             MaxAgeSeconds: 3600,
@@ -43,7 +43,7 @@ async function allowWebPage(): Promise<void> {
       },
     }),
   );
-  logger.info({ bucket, origin: config.web.origin }, "browser access allowed");
+  logger.info({ bucket, origins: config.web.origins }, "browser access allowed");
 }
 
 /**

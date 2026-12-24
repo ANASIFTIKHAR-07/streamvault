@@ -19,6 +19,7 @@
     "dev:web": "npm run dev --workspace=@streamvault/web",
     "test": "npm run test --workspaces --if-present",
     "typecheck": "npm run typecheck --workspaces --if-present",
+    "test:proxy": "vitest run --config tests/proxy/vitest.config.ts",
     "infra:up": "wsl docker compose up -d",
     "infra:down": "wsl docker compose down",
     "infra:ps": "wsl docker compose ps"

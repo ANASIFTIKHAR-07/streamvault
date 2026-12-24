@@ -13,6 +13,8 @@ Object.assign(process.env, {
   QUEUE_PREFIX: "svi-test",
   LOG_LEVEL: "fatal", // tests cause errors on purpose
 });
+// These tests talk to storage directly; tests/proxy checks the way through nginx.
+process.env.S3_PUBLIC_ENDPOINT = process.env.S3_ENDPOINT;
 
 export const sharedTest = {
   globalSetup: [fileURLToPath(new URL("./global-setup.ts", import.meta.url))],

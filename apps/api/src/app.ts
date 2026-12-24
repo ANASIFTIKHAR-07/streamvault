@@ -6,6 +6,7 @@ import cookie from "@fastify/cookie";
 import Fastify, { type FastifyError } from "fastify";
 import { healthRoutes } from "./health.js";
 import { logger } from "@streamvault/shared";
+import { config } from "./config.js";
 import { accessRoutes } from "./modules/access/routes.js";
 import { aiRoutes } from "./modules/ai/routes.js";
 import { refuseOtherSites, requireLogin } from "./modules/auth/guard.js";
@@ -15,7 +16,14 @@ import { playbackRoutes } from "./modules/playback/routes.js";
 import { uploadRoutes } from "./modules/uploads/routes.js";
 
 export async function buildApp() {
-  const app = Fastify({ loggerInstance: logger });
+  const app = Fastify({
+    loggerInstance: logger,
+    // Behind nginx every request comes from nginx; this makes request.ip the visitor's
+    // address again, but only when the request really came through our proxy.
+    trustProxy: config.trustProxy,
+    // nginx gives each request an id; logging it lets one request be followed through both logs.
+    requestIdHeader: "x-request-id",
+  });
   // Unexpected errors: full details go to OUR log, never to the client. A message
   // like "connect ECONNREFUSED postgres:5432" tells an attacker how we're built.
   app.setErrorHandler((err: FastifyError, request, reply) => {

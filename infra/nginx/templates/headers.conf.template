@@ -1,0 +1,7 @@
+# Sent with every response from the app site. Included in each location, because an
+# add_header inside a location otherwise silently replaces the ones from outside it.
+add_header X-Content-Type-Options "nosniff" always;              # don't guess file types
+add_header Referrer-Policy "same-origin" always;                 # links elsewhere get no address
+add_header X-Frame-Options "DENY" always;                        # no framing (old browsers)
+add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
+add_header Strict-Transport-Security "${HSTS}" always;           # empty = not sent (no HTTPS yet)

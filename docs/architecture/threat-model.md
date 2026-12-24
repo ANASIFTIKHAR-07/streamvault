@@ -34,8 +34,11 @@
 | Use a copied ticket | It names the user, the device and the video. A different login makes it useless |
 | Change a ticket, or make one | The signature (HMAC) no longer fits |
 | Use an old ticket | Valid for 5 minutes |
-| Download segments directly | They are encrypted (AES-128). Without a key they don't play |
-| Download the original or the playlists from storage | The bucket only allows reading `*.ts` |
+| Download segments directly | Allowed, on purpose: anyone can download them, with no login. They are encrypted (AES-128), and without a key from the API they don't play. This is what lets nginx's cache (and later a CDN) share one copy with every viewer |
+| Download the original or the playlists from storage | Two walls: the bucket only allows reading `*.ts`, and nginx, the only public way to storage, refuses everything except segments and signed upload parts (ADR 0007) |
+| Use the rest of the S3 API from the internet (list, delete, start or finish uploads) | nginx answers 403 before storage sees it. Starting, finishing and aborting uploads happen inside, between the API and storage. Storage has no public port |
+| Fake `X-Forwarded-For` to escape the per-address limits | nginx replaces the header with the real address, and the API trusts that header only from nginx's fixed address (`TRUST_PROXY`). Tested in `tests/proxy` |
+| Get one viewer's playlist or key from a shared cache | Playlists and keys are `private, no-store`, and nginx caches only segments. Tested in `tests/proxy` |
 | Keep watching after access was taken away | The database is asked again for every key, so for every minute of video |
 | Collect all keys in advance | 40 keys per minute. This slows it down, see section 4 |
 | Share one account with many people | One active device. The people interrupt each other |
@@ -80,11 +83,11 @@
 
 | Gap | Why, and when it must be fixed |
 |---|---|
-| **No HTTPS locally** | On `localhost` nothing leaves the machine. In production `COOKIE_SECURE` must be true (it is by default with `NODE_ENV=production`), and video decryption in the browser needs HTTPS anyway |
+| **No HTTPS locally** | On `localhost` nothing leaves the machine. In production nginx ends HTTPS (certificates at deploy, Module 7), `COOKIE_SECURE` must be true (it is by default with `NODE_ENV=production`), and video decryption in the browser needs HTTPS anyway |
 | **Emails aren't verified, and there's no password reset** | Needs an email service. Required before real customers |
 | **Anyone can create an account and upload** | Needed for testing. Before going public: an invitation, a quota or a payment |
 | **Sign-up and inviting reveal whether an email has an account** | Hiding this needs emails too. Both are rate limited |
-| **Behind a proxy, everyone shares one address** | The login limits then count everyone together. With a real proxy, Fastify's `trustProxy` must be set |
+| **A proxy in front of nginx would hide addresses again** | nginx is the edge now, so `$remote_addr` is the visitor. If Cloudflare is ever put in front, nginx must learn Cloudflare's address ranges (`set_real_ip_from`), or every visitor becomes one Cloudflare address |
 | **The master key is in `.env`** | Fine for one machine. In the cloud: a secret manager (KMS) |
 | **Without Redis there are no rate limits** | Our choice: better unlimited than nobody can watch. It's logged |
 | **Speech and text leave our servers** (Deepgram, Google) | Needed for the features. Deepgram gets `mip_opt_out=true` (no training on our audio). **The free Gemini tier may use prompts to improve Google's products:** fine for test media, but before real customers the paid tier (no training) is required |

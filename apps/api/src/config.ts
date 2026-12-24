@@ -13,8 +13,17 @@ const EnvSchema = z.object({
   S3_PUBLIC_ENDPOINT: z.url(),
   // Where players fetch segments: storage now, a CDN in Module 7
   MEDIA_BASE_URL: z.url().optional(),
-  // The web page allowed to upload to storage from a browser (CORS)
-  WEB_ORIGIN: z.url().default("http://localhost:5173"),
+  // The web pages allowed to call the API and upload to storage (CORS). Several are
+  // separated by commas, e.g. the Vite dev server and the built page behind nginx locally.
+  WEB_ORIGIN: z
+    .string()
+    .default("http://localhost:5173")
+    .transform((v) => v.split(",").map((o) => o.trim()).filter(Boolean))
+    .pipe(z.array(z.url()).min(1)),
+  // Which addresses may tell us the visitor's real address (X-Forwarded-For): our own
+  // nginx, never the visitor. Unset = trust nobody. See docs/operations/proxy.md
+  //   e.g. "172.30.0.2" (nginx's fixed address in docker-compose.yml), "uniquelocal", "10.0.0.0/8"
+  TRUST_PROXY: z.string().optional(),
 
   // Signs playback tickets. Changing it only makes players fetch a new ticket.
   TICKET_SECRET: z.string().min(32),
@@ -52,7 +61,9 @@ export const config = {
   cookies: { secure: env.COOKIE_SECURE ? env.COOKIE_SECURE === "true" : baseConfig.env === "production" },
   redisPrefix: env.QUEUE_PREFIX,
   mediaBaseUrl: env.MEDIA_BASE_URL ?? `${env.S3_PUBLIC_ENDPOINT}/${baseConfig.s3.bucket}`,
-  web: { origin: new URL(env.WEB_ORIGIN).origin }, // no trailing slash: CORS compares exactly
+  // No trailing slash: CORS compares exactly. The first is the main one.
+  web: { origins: env.WEB_ORIGIN.map((o) => new URL(o).origin), origin: new URL(env.WEB_ORIGIN[0]!).origin },
+  trustProxy: parseTrustProxy(env.TRUST_PROXY),
   uploads: {
     maxBytes: env.UPLOAD_MAX_BYTES,
     partBytes: env.UPLOAD_PART_BYTES,
@@ -61,3 +72,9 @@ export const config = {
     cleanupIntervalMs: env.UPLOAD_CLEANUP_INTERVAL_MINUTES * 60_000,
   },
 } as const;
+
+/** A comma-separated list of addresses or names Fastify understands; unset = trust nobody. */
+function parseTrustProxy(value: string | undefined): false | string[] {
+  if (!value) return false;
+  return value.split(",").map((v) => v.trim()).filter(Boolean);
+}

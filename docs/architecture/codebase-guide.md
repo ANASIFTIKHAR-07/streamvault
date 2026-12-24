@@ -86,20 +86,32 @@ streamvault/                      (local folder: D:\secure-video-infra)
 │   │       ├── queues.ts         the BullMQ queues
 │   │       └── jobs-cli.ts       look at failed jobs, retry them
 │   └── web/                      ── REACT FRONT END ── (Vite)
-│       ├── src/App.tsx           signed in? then which page?
+│       ├── src/App.tsx           signed in? then which page? (/, /signin, /watch/<id>)
 │       ├── src/http.ts           every call to our API goes through here
-│       ├── src/account/          sign in, create an account
-│       ├── src/ai/               chapters, "where is it said?", questions, viewer report
-│       ├── src/watch/            the player page, sharing, watermark
-│       │   ├── WatchPage.tsx     what you see
+│       ├── src/styles.css        the whole look: colours (dark and light), type, layout
+│       ├── src/ui/               page frame (Shell), theme switch, icons
+│       ├── src/landing/          what a visitor sees first, and the hero demo
+│       ├── src/account/          sign in, create an account, "Try the demo"
+│       ├── src/library/          your videos, search across them, the upload dialog
+│       ├── src/ai/               side panel: chapters, transcript, questions
+│       ├── src/watch/            the player page
+│       │   ├── WatchPage.tsx     player, title, side panel, owner insights
+│       │   ├── PlayerBar.tsx     our controls: chapter timeline, menus, keyboard
 │       │   ├── usePlayer.ts      connects hls.js, <video> and the reporter
+│       │   ├── Insights.tsx      for the owner: who can watch, statistics, unusual viewing
 │       │   └── reporter.ts       position + events, every 10 seconds (no React)
-│       └── src/upload/
-│           ├── UploadPage.tsx    what you see: display and clicks only
+│       └── src/upload/           the upload engine (no page of its own any more)
 │           ├── useUploader.ts    connects the engine to React
 │           ├── uploader.ts       the engine: parts, pause, resume, retries (no React)
 │           ├── api.ts            network calls
 │           └── saved.ts          remembers unfinished uploads after a refresh
+│
+├── infra/nginx/                  ── THE WAY IN ── (ADR 0007, docs/operations/proxy.md)
+│   ├── Dockerfile                builds the page, then nginx with it and the config
+│   ├── nginx.conf                the frame
+│   └── templates/                the real config, filled in from environment variables
+│
+├── tests/proxy/                  tests through the RUNNING stack: npm run test:proxy
 │
 ├── packages/
 │   └── shared/                   code BOTH api and worker need
@@ -188,12 +200,12 @@ Every feature from now on follows the same steps, in this order:
 | Apply migrations + create the bucket (safe to repeat) | `npm run setup` |
 | Generate a migration after editing `packages/shared/src/db/schema.ts` | `npm run db:generate` |
 | Apply new migrations only | `npm run db:migrate` |
-| Rebuild + start everything, API container included (API on :3080) | `wsl docker compose up -d --build` |
+| Rebuild + start everything: nginx on :8080 (page, /api) and :8081 (storage), two API copies | `wsl docker compose up -d --build` |
 | Run the API (auto-restarts on save) | `npm run dev:api` |
 | Run 4 workers | `wsl docker compose up -d --scale worker=4` |
 | Run a worker on Windows (needs FFmpeg) | `npm run dev:worker` |
 | Videos that failed, and retry one | `npm run jobs failed`, `npm run jobs retry <videoId>` |
-| Run the web page (http://localhost:5173, uses the API on :3080) | `npm run dev:web` |
+| Run the web page with live reload (http://localhost:5173, /api goes through nginx on :8080) | `npm run dev:web` |
 | Type-check everything | `npm run typecheck` |
 | Run tests | `npm test` |
 | Stop infrastructure | `npm run infra:down` |

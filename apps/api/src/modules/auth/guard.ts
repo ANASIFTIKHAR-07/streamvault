@@ -46,5 +46,5 @@ export async function requireLogin(request: FastifyRequest, reply: FastifyReply)
 export async function refuseOtherSites(request: FastifyRequest, reply: FastifyReply) {
   const { origin } = request.headers;
   if (request.method === "GET" || request.method === "HEAD" || !origin) return;
-  if (origin !== config.web.origin) return reply.code(403).send({ error: "wrong_origin" });
+  if (!config.web.origins.includes(origin)) return reply.code(403).send({ error: "wrong_origin" });
 }
