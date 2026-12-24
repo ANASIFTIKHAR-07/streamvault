@@ -31,7 +31,7 @@ export async function accessRoutes(app: FastifyInstance): Promise<void> {
     if (!account) return reply.code(404).send({ error: "no_such_account" });
     if (account.id === me.id) return reply.code(409).send({ error: "already_owner" });
     await access.grant(videoId, account.id);
-    return reply.code(201).send(account);
+    return reply.code(201).send({ id: account.id, email: account.email });
   });
 
   app.delete<{ Params: { videoId: string; userId: string } }>(

@@ -35,6 +35,7 @@ export type VideoStatus = {
   videoId: string;
   title: string;
   role: "owner" | "viewer";
+  showcase: boolean;
   durationMs: number | null;
   status: string;
   failureReason: string | null;
@@ -50,10 +51,15 @@ export type VideoSummary = {
   title: string;
   status: string;
   role: "owner" | "viewer";
+  durationMs: number | null;
+  createdAt: string;
+  showcase: boolean;
 };
 
 export const listVideos = async (signal: AbortSignal) =>
   (await call<{ videos: VideoSummary[] }>("/videos", { signal })).videos;
+
+export const thumbnailUrl = (videoId: string) => `/api/videos/${videoId}/thumbnail.jpg`;
 
 export const getVideoStatus = (videoId: string, signal: AbortSignal) =>
   call<VideoStatus>(`/videos/${videoId}`, { signal });

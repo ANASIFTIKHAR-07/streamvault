@@ -10,10 +10,10 @@ const PROBLEMS: Record<string, string> = {
 };
 
 export function Sharing({ videoId }: { videoId: string }) {
-  const [viewers, setViewers] = useState<Viewer[]>([]);
+  const [viewers, setViewers] = useState<Viewer[]>();
   const [problem, setProblem] = useState<string>();
 
-  useEffect(() => void listViewers(videoId).then(setViewers, () => {}), [videoId]);
+  useEffect(() => void listViewers(videoId).then(setViewers, () => setViewers([])), [videoId]);
 
   async function change(action: () => Promise<unknown>) {
     setProblem(undefined);
@@ -36,29 +36,26 @@ export function Sharing({ videoId }: { videoId: string }) {
   }
 
   return (
-    <section className="sharing">
-      <h2>Who can watch</h2>
-      <p className="quiet">Only you and the people below. The link alone isn't enough.</p>
-      {viewers.length > 0 && (
-        <ul>
+    <>
+      <p className="quiet">Only you and the people below can watch. Having the link isn't enough.</p>
+      <form className="inline" onSubmit={invite}>
+        <input name="email" type="email" maxLength={254} required placeholder="Their email address" aria-label="Email of the person to give access" />
+        <button className="primary">Give access</button>
+      </form>
+      {problem && <p className="problem" role="alert">{problem}</p>}
+      {viewers?.length === 0 && <p className="quiet">You haven't shared this video with anyone yet.</p>}
+      {viewers && viewers.length > 0 && (
+        <ul className="people">
           {viewers.map((v) => (
             <li key={v.id}>
               <span className="name">{v.email}</span>
-              <button aria-label={`Remove ${v.email}`} onClick={() => void change(() => removeViewer(videoId, v.id))}>
+              <button className="plain" aria-label={`Remove access for ${v.email}`} onClick={() => void change(() => removeViewer(videoId, v.id))}>
                 Remove
               </button>
             </li>
           ))}
         </ul>
       )}
-      <form onSubmit={invite}>
-        <label>
-          Email of the viewer
-          <input name="email" type="email" maxLength={254} required />
-        </label>
-        <button>Give access</button>
-      </form>
-      {problem && <p className="problem" role="alert">{problem}</p>}
-    </section>
+    </>
   );
 }

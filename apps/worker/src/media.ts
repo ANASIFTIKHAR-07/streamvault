@@ -142,6 +142,26 @@ export function parseProbe({ format, streams = [] }: ProbeOutput): MediaInfo {
   return { durationMs: seconds > 0 ? Math.round(seconds * 1000) : null, width, height };
 }
 
+// ── A still frame for the library ─────────────────────────────────────────────────
+
+/**
+ * One JPEG, 640 pixels wide, from 10% into the video (the very first frame is often
+ * black), but at most a minute in, so a long film doesn't need a long seek.
+ */
+export async function makeThumbnail(o: { input: string; durationMs: number | null; output: string; signal: AbortSignal }) {
+  const atMs = Math.min(60_000, Math.max(0, (o.durationMs ?? 0) * 0.1));
+  await run(
+    "ffmpeg",
+    [
+      ...["-hide_banner", "-nostdin", "-v", "error"],
+      ...["-ss", (atMs / 1000).toFixed(3)],
+      ...inputRules(),
+      ...["-i", o.input, "-frames:v", "1", "-vf", "scale=640:-2", "-q:v", "4", "-y", o.output],
+    ],
+    { signal: o.signal, silenceMs: 60_000, onStdout: () => {} },
+  );
+}
+
 // ── Sound only, for speech to text (Module 6) ───────────────────────────────────
 
 /** Does it have sound at all, and how long is it? */

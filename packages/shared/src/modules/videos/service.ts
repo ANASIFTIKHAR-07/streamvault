@@ -95,6 +95,7 @@ export {
   resetPrepareAttempts,
   saveSourceInfo,
   setSpokenLanguage,
+  setShowcase,
   type SourceInfo,
 } from "./repository.js";
 

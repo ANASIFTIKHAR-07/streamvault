@@ -57,9 +57,18 @@ export const users = pgTable(
     email: text("email").notNull().unique(),
     passwordHash: text("password_hash").notNull(), // scrypt; the password itself is never stored
     createdAt: timestamptz("created_at").notNull().defaultNow(),
+    // A visitor who clicked "Try the demo": a real user for every security rule, but
+    // short-lived. Deleted, with everything that cascades, after expires_at.
+    isGuest: boolean("is_guest").notNull().default(false),
+    expiresAt: timestamptz("expires_at"),
   },
-  // Without this, Sara@x.com and sara@x.com would be two accounts.
-  (table) => [check("users_email_lowercase", sql`${table.email} = lower(${table.email})`)],
+  (table) => [
+    // Without this, Sara@x.com and sara@x.com would be two accounts.
+    check("users_email_lowercase", sql`${table.email} = lower(${table.email})`),
+    // Guests always expire; real accounts never do.
+    check("users_guest_expires", sql`${table.isGuest} = (${table.expiresAt} IS NOT NULL)`),
+    index("users_guest_expiry_idx").on(table.expiresAt).where(sql`${table.isGuest}`),
+  ],
 );
 
 /**
@@ -131,6 +140,9 @@ export const videos = pgTable(
     // File checks started since the upload; stops a file that crashes every worker
     prepareAttempts: integer("prepare_attempts").notNull().default(0),
     spokenLanguage: text("spoken_language").$type<SpokenLanguage>().notNull().default("ur"),
+    // Watchable by every signed-in account, guests included: the demo videos. Set by an
+    // operator (npm run jobs showcase), never by an owner from the page.
+    showcase: boolean("showcase").notNull().default(false),
 
     createdAt: timestamptz("created_at").notNull().defaultNow(),
     updatedAt: timestamptz("updated_at").notNull().defaultNow(),
@@ -140,6 +152,7 @@ export const videos = pgTable(
     check("videos_size_bytes_positive", sql`${table.sizeBytes} > 0`),
     check("videos_spoken_language", sql`${table.spokenLanguage} IN ('ur', 'en')`),
     index("videos_owner_idx").on(table.ownerId, table.createdAt), // "my videos, newest first"
+    index("videos_showcase_idx").on(table.createdAt).where(sql`${table.showcase} AND ${table.deletedAt} IS NULL`),
     // Partial index: only non-deleted rows, for "which videos are in status X?" (data-model.md D7)
     index("videos_status_active_idx").on(table.status).where(sql`${table.deletedAt} IS NULL`),
   ],

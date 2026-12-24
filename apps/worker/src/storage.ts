@@ -89,3 +89,7 @@ export async function writeJson(Key: string, value: unknown): Promise<void> {
     new PutObjectCommand({ Bucket, Key, Body: JSON.stringify(value), ContentType: "application/json" }),
   );
 }
+
+export async function uploadFile(Key: string, Body: Buffer, ContentType: string): Promise<void> {
+  await s3.send(new PutObjectCommand({ Bucket, Key, Body, ContentType }));
+}

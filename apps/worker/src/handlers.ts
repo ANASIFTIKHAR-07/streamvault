@@ -5,13 +5,13 @@
  * exception does escape (the database is down), the job simply disappears from the
  * queue, and the recovery loop asks for it again later.
  */
-import { mkdir, rm } from "node:fs/promises";
+import { mkdir, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { hlsFolder, hlsOutputFolder, keys, logger, processing } from "@streamvault/shared";
+import { hlsFolder, hlsOutputFolder, keys, logger, processing, thumbnailKey } from "@streamvault/shared";
 import { config } from "./config.js";
 import { encryptHls, keysNeeded } from "./encrypt.js";
-import { MediaError, probe, transcode } from "./media.js";
-import { deleteFolder, originalUrl, uploadHls } from "./storage.js";
+import { MediaError, makeThumbnail, probe, transcode } from "./media.js";
+import { deleteFolder, originalUrl, uploadFile, uploadHls } from "./storage.js";
 
 /** Why work on a job was stopped from outside. */
 export class ShutdownError extends Error {}
@@ -34,11 +34,31 @@ export async function handlePrepare(videoId: string, shutdown: AbortSignal): Pro
     }
     const info = await probe(await originalUrl(videoId), shutdown);
     if (await processing.startProcessing(videoId, info)) log.info(info, "file checked, jobs created");
+    await saveThumbnail(videoId, info.durationMs, shutdown);
   } catch (err) {
     if (shutdown.aborted) return; // the recovery loop of another worker asks again
     const failure = toFailure(err);
     const outcome = await processing.failPrepare(video, failure, config.retry);
     log.warn({ ...failure, outcome }, "file check failed");
+  }
+}
+
+/**
+ * Nice to have, never a reason to fail: a video without a thumbnail still plays, and the
+ * page shows a plain card instead.
+ */
+export async function saveThumbnail(videoId: string, durationMs: number | null, signal: AbortSignal): Promise<boolean> {
+  const file = join(config.tempDir, `thumb-${videoId}.jpg`);
+  try {
+    await mkdir(config.tempDir, { recursive: true });
+    await makeThumbnail({ input: await originalUrl(videoId), durationMs, output: file, signal });
+    await uploadFile(thumbnailKey(videoId), await readFile(file), "image/jpeg");
+    return true;
+  } catch (err) {
+    if (!signal.aborted) logger.warn({ err, videoId }, "thumbnail not made");
+    return false;
+  } finally {
+    await rm(file, { force: true });
   }
 }
 

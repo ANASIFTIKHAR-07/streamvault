@@ -73,7 +73,7 @@ export async function searchChunks(r: SearchRequest): Promise<SearchHit[]> {
       WITH visible AS (
         SELECT v.id, v.title FROM videos v
         LEFT JOIN video_access a ON a.video_id = v.id AND a.user_id = ${r.userId}
-        WHERE v.deleted_at IS NULL AND (v.owner_id = ${r.userId} OR a.user_id IS NOT NULL) ${onlyVideo}
+        WHERE v.deleted_at IS NULL AND (v.owner_id = ${r.userId} OR a.user_id IS NOT NULL OR v.showcase) ${onlyVideo}
       ),
       query AS (
         -- English words reduced to their stem, and every word as written (Urdu)

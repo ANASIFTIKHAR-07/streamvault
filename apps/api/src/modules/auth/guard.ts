@@ -28,8 +28,8 @@ export const cookieRules = {
 // so a hacked blog.example.com can't plant one for app.example.com.
 export const LOGIN_COOKIE = config.cookies.secure ? "__Host-sv_login" : "sv_login";
 
-export function setLoginCookie(reply: FastifyReply, token: string): void {
-  void reply.setCookie(LOGIN_COOKIE, token, { ...cookieRules, maxAge: auth.LOGIN_DAYS * 86_400 });
+export function setLoginCookie(reply: FastifyReply, token: string, maxAge = auth.LOGIN_DAYS * 86_400): void {
+  void reply.setCookie(LOGIN_COOKIE, token, { ...cookieRules, maxAge });
 }
 
 export async function requireLogin(request: FastifyRequest, reply: FastifyReply) {

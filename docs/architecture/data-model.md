@@ -294,8 +294,12 @@ CREATE TABLE users (
   id             uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   email          text NOT NULL UNIQUE CHECK (email = lower(email)),
   password_hash  text NOT NULL,               -- scrypt with its own salt
-  created_at     timestamptz NOT NULL DEFAULT now()
+  created_at     timestamptz NOT NULL DEFAULT now(),
+  is_guest       boolean NOT NULL DEFAULT false,   -- "Try the demo" (added before Module 7)
+  expires_at     timestamptz,                      -- guests only: deleted after 24 hours
+  CHECK (is_guest = (expires_at IS NOT NULL))
 );
+CREATE INDEX users_guest_expiry_idx ON users (expires_at) WHERE is_guest;
 
 CREATE TABLE login_sessions (                 -- one per signed-in browser
   id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -325,6 +329,10 @@ CREATE TABLE video_keys (
   PRIMARY KEY (video_id, key_number)
 );
 ```
+
+**Guest accounts.** A guest is a real account with a random email (`guest-<8 hex>@guest.invalid`) and a random password nobody knows, so every rule built for accounts (one device, watermark, per-person limits) works for demo visitors with no exceptions. A guest can't upload, can't sign in with a password, and can't be invited to a private video. The worker's housekeeping deletes expired guests; `ON DELETE CASCADE` removes their logins, progress and events with them. A login is refused the moment its guest expires, even before housekeeping runs.
+
+**Showcase videos.** `videos.showcase boolean NOT NULL DEFAULT false`, with `videos_showcase_idx ON videos (created_at) WHERE showcase AND deleted_at IS NULL`. Every signed-in account, guests included, may watch, search and ask about a showcase video, as a viewer. Only the operator sets it (`npm run jobs showcase <videoId>`), never the owner through the API, because it makes a video visible to everyone. One flag instead of a `video_access` row per guest: guests come and go by the hundred, the demo videos don't.
 
 What to notice:
 - **A business rule as a primary key:** "one active device" can't be broken by a bug in our code, because `active_devices` can't hold two rows for one user.

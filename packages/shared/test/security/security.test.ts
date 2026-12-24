@@ -37,7 +37,7 @@ describe("accounts", () => {
   it("a login ends at once on sign-out and after expiry; the token isn't in the database", async () => {
     const { id } = await account("a@x.com");
     const [one, two] = [await auth.startLogin(id), await auth.startLogin(id)];
-    expect((await auth.findLogin(one))?.user).toEqual({ id, email: "a@x.com" });
+    expect((await auth.findLogin(one))?.user).toEqual({ id, email: "a@x.com", guest: false });
     const { rows } = await pgPool.query("SELECT * FROM login_sessions");
     expect(JSON.stringify(rows)).not.toContain(one);
 

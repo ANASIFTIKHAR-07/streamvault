@@ -29,6 +29,7 @@ it("shows the progress of every quality, without internal details", async () => 
     failureReason: null,
     durationMs: 5000,
     role: "owner",
+    showcase: false,
     renditions: [
       { quality: "240p", status: "pending", progressPercent: 0 },
       { quality: "480p", status: "processing", progressPercent: 42 },

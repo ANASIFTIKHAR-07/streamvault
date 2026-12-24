@@ -207,6 +207,9 @@ Changing this plan itself (adding or removing a gate, changing the stack) needs 
 | 2026-12-19 | One key per **minute** of video instead of one per video | A key can't be taken back, so hand out small pieces (ADR 0005 D4). |
 | 2026-12-19 | Every account can upload and watch; no creator/viewer role | Being the owner is a property of a video, not of a person. |
 | 2026-12-18 | Claude writes the code; you own the design decisions | Your choice: focus on system design and data modeling. |
+| 2026-12-24 | Redesign before going public: landing page, library with thumbnails, watch page with side panel and our own player bar, dark and light themes | It will be shared on LinkedIn and X, where visitors decide in seconds. Done before Module 7's deployment. |
+| 2026-12-24 | "Try the demo" creates a 24-hour guest account; operators mark showcase videos that every signed-in account may watch | Keeps every Module 5 rule working (one device, watermark, per-person limits) with no exceptions. Guests can't upload; 5 guests per address per hour, 10 questions per guest per hour, 500 questions per day for the whole site. |
+| 2026-12-24 | No "How it's built" page in the app; architecture, decisions and benchmarks go in the README | Your choice: the README is where engineers look, and accurate numbers matter more than a page about them. |
 | 2026-12-23 | The owner chooses the spoken language (Urdu/mixed or English) at upload, changeable later | Speech services can't reliably detect Urdu (ADR 0006 D3). |
 | 2026-12-23 | `eval/` folder added to the repository | The evaluation must be repeatable: lecture, questions, runner and results live together. |
 | 2026-12-23 | AI providers: Deepgram Nova-3 in Urdu mode for speech, Gemini for embeddings and text | 76-second Urdu-English test: Deepgram kept English words in English letters and missed nothing; both Groq models skipped speech. Costs about $0.26 per audio hour. Not yet tested on English-only speech. |

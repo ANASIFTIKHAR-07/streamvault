@@ -70,6 +70,16 @@ export async function setSpokenLanguage(id: string, spokenLanguage: SpokenLangua
   await tx.update(videos).set({ spokenLanguage, updatedAt: new Date() }).where(eq(videos.id, id));
 }
 
+/** Make a ready video a demo video for everyone, or stop. False if there's no such ready video. */
+export async function setShowcase(id: string, showcase: boolean): Promise<boolean> {
+  const rows = await db
+    .update(videos)
+    .set({ showcase, updatedAt: new Date() })
+    .where(and(eq(videos.id, id), eq(videos.status, "ready"), isNull(videos.deletedAt)))
+    .returning({ id: videos.id });
+  return rows.length > 0;
+}
+
 /** What the file check found out about the original. */
 export type SourceInfo = { durationMs: number | null; width: number; height: number };
 

@@ -48,3 +48,29 @@ export function clock(ms: number): string {
 
 /** Urdu is written right to left. The browser then lays out the line the right way. */
 export const direction = (text: string) => (/[\u0600-\u06FF]/.test(text) ? "rtl" : "ltr");
+
+export type Line = { startMs: number; endMs: number; text: string };
+
+/** The subtitles file, read back as lines: the transcript tab uses the same source as the player. */
+export async function getLines(videoId: string, signal?: AbortSignal): Promise<Line[]> {
+  const res = await fetch(subtitlesUrl(videoId), { signal });
+  if (!res.ok) return [];
+  return parseVtt(await res.text());
+}
+
+const toMs = (t: string) => {
+  const [h, m, s] = t.split(":").map(Number) as [number, number, number];
+  return Math.round(((h * 60 + m) * 60 + s) * 1000);
+};
+
+export function parseVtt(text: string): Line[] {
+  const lines: Line[] = [];
+  for (const block of text.replace(/\r/g, "").split(/\n\n+/)) {
+    const rows = block.split("\n");
+    const at = rows.findIndex((r) => r.includes("-->"));
+    if (at < 0) continue;
+    const [from, to] = rows[at]!.split("-->").map((x) => x.trim().split(" ")[0]!);
+    lines.push({ startMs: toMs(from!), endMs: toMs(to!), text: rows.slice(at + 1).join(" ").trim() });
+  }
+  return lines;
+}

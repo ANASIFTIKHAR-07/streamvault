@@ -2,6 +2,7 @@
  * routes.ts: accounts. HTTP only.
  *
  *   POST /auth/signup   new account, signed in at once
+ *   POST /auth/guest    "Try the demo": a guest account for 24 hours, signed in at once
  *   POST /auth/login
  *   POST /auth/logout
  *   GET  /auth/me       who am I?
@@ -28,6 +29,15 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     const account = await auth.signUp(body.data.email, body.data.password);
     if (account === "email_taken") return reply.code(409).send({ error: "email_taken" });
     setLoginCookie(reply, await auth.startLogin(account.id));
+    return reply.code(201).send(account);
+  });
+
+  app.post("/auth/guest", async (request, reply) => {
+    if (await tooMany(reply, "guest", addressOf(request))) return reply;
+    const account = await auth.createGuest();
+    const old = request.cookies[LOGIN_COOKIE];
+    if (old) await auth.endLogin(old);
+    setLoginCookie(reply, await auth.startLogin(account.id, 1), auth.GUEST_HOURS * 3600);
     return reply.code(201).send(account);
   });
 

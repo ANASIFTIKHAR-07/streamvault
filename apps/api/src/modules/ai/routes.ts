@@ -113,8 +113,9 @@ export async function aiRoutes(app: FastifyInstance): Promise<void> {
     if (!found) return reply;
     const body = AskBody.safeParse(request.body);
     if (!body.success) return reply.code(400).send({ error: "invalid_question" });
-    const userId = request.login.user.id;
-    if (await tooMany(reply, "ask", userId)) return reply;
+    const { id: userId, guest } = request.login.user;
+    if (await tooMany(reply, guest ? "askGuest" : "ask", userId)) return reply;
+    if (await tooMany(reply, "askAll", "site")) return reply;
     try {
       return await questions.ask(userId, found.video.id, body.data.question);
     } catch (err) {

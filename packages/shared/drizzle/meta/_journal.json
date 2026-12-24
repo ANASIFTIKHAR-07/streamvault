@@ -43,6 +43,13 @@
       "when": 1798031985339,
       "tag": "0005_add_transcripts",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1798095905397,
+      "tag": "0006_add_guests_and_showcase",
+      "breakpoints": true
     }
   ]
 }

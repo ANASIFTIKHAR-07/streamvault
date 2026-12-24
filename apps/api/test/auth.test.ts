@@ -26,7 +26,7 @@ describe("signing up and in", () => {
     const cookie = res.cookies.find((c) => c.name === "sv_login")!;
     expect(cookie).toMatchObject({ httpOnly: true, sameSite: "Lax", path: "/" });
     expect(res.body).not.toContain(cookie.value);
-    expect(res.json()).toEqual({ id: expect.any(String), email: "sara@test.local" });
+    expect(res.json()).toEqual({ id: expect.any(String), email: "sara@test.local", guest: false });
   });
 
   it("signs in and out; after signing out, a copy of the old cookie is worthless", async () => {

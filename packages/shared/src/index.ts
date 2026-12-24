@@ -9,7 +9,7 @@ export { logger } from "./logger.js";
 export { closeClients, pgPool, redis, s3 } from "./clients.js";
 export { db, type Db, type DbOrTx } from "./db/index.js";
 export * from "./db/schema.js";
-export { hlsFolder, hlsOutputFolder, originalKey, transcriptPieceKey } from "./storage-keys.js";
+export { hlsFolder, hlsOutputFolder, originalKey, thumbnailKey, transcriptPieceKey } from "./storage-keys.js";
 export * from "./modules/videos/service.js";
 export * as access from "./modules/videos/access.js";
 export * as auth from "./modules/auth/service.js";

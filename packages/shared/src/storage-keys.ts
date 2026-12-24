@@ -18,3 +18,6 @@ export const hlsOutputFolder = (videoId: string, quality: string, outputId: stri
  */
 export const transcriptPieceKey = (videoId: string, language: string, fromMs: number, toMs: number) =>
   `videos/${videoId}/transcript/${language}/${fromMs}-${toMs}.json`;
+
+/** One still frame for the library's cards. Private: only the API hands it out. */
+export const thumbnailKey = (videoId: string) => `videos/${videoId}/thumbnail.jpg`;

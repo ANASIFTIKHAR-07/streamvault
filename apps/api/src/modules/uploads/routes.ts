@@ -36,6 +36,8 @@ type Params = { Params: { videoId: string } };
 export async function uploadRoutes(app: FastifyInstance): Promise<void> {
   // Someone else's upload answers like one that doesn't exist.
   app.addHook("preHandler", async (request, reply) => {
+    // Demo visitors watch and ask; uploading (which costs storage and speech credit) needs an account.
+    if (request.login.user.guest) return reply.code(403).send({ error: "guests_cannot_upload" });
     const { videoId } = request.params as { videoId?: string };
     if (videoId && !(await ownedVideo(request as FastifyRequest<Params>, reply))) return reply;
   });

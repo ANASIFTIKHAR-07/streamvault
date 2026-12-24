@@ -16,7 +16,8 @@ export type VisibleVideo = { video: Video; role: Role };
 /** Joins at most one row: the one that gives THIS user access. */
 const grantFor = (userId: string) =>
   and(eq(videoAccess.videoId, videos.id), eq(videoAccess.userId, userId));
-const mayWatch = (userId: string) => or(eq(videos.ownerId, userId), isNotNull(videoAccess.userId));
+const mayWatch = (userId: string) =>
+  or(eq(videos.ownerId, userId), isNotNull(videoAccess.userId), eq(videos.showcase, true));
 
 /** Undefined if it doesn't exist OR isn't theirs. Callers can't tell, so nobody can probe. */
 export async function getVideoFor(

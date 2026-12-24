@@ -23,7 +23,12 @@ export const LIMITS = {
   // Module 6: each of these asks a paid AI service
   search: { max: 60, seconds: 60 },
   ask: { max: 30, seconds: 3600 },
+  askGuest: { max: 10, seconds: 3600 }, // demo visitors get a smaller share
   report: { max: 10, seconds: 3600 },
+  // The whole site, per day: even a flood of new guests can't empty the AI credit.
+  askAll: { max: 500, seconds: 86_400 },
+  // "Try the demo": guest accounts made from one address
+  guest: { max: 5, seconds: 3600 },
 } as const;
 
 // In one script, so a crash between the two commands can't leave a counter forever.

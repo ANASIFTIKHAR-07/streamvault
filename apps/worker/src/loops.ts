@@ -61,6 +61,8 @@ export const startHousekeeping = () =>
     await outbox.deleteOld();
     await playback.maintainPartitions();
     await auth.deleteExpiredLogins();
+    const guests = await auth.deleteExpiredGuests();
+    if (guests > 0) logger.info({ guests }, "expired demo guests deleted");
     await deleteLeftovers();
   });
 
